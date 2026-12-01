@@ -22,6 +22,8 @@ platform/
   probe/main.cpp          NRO that exercises the slice and writes a log
   codecachetest/main.cpp  NRO that places and patches code in the cache
   backendtest/main.cpp    NRO that constructs A64Backend and trampolines
+  pagetabletest/main.cpp  NRO that measures the page-table access cost (#15)
+  aliasprobe/main.cpp     NRO that tries the aliasing SVCs (#15)
 ```
 
 Build:
