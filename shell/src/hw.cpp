@@ -2,31 +2,10 @@
 
 #include <switch.h>
 
-#include <malloc.h>
-
 #include "log.hpp"
 
 namespace nxbox {
 namespace {
-
-const char* ProductModelName(SetSysProductModel model) {
-  switch (model) {
-    case SetSysProductModel_Nx:
-      return "Erista (NX)";
-    case SetSysProductModel_Copper:
-      return "Erista (Copper)";
-    case SetSysProductModel_Iowa:
-      return "Mariko (Iowa)";
-    case SetSysProductModel_Hoag:
-      return "Mariko (Hoag, Lite)";
-    case SetSysProductModel_Calcio:
-      return "Mariko (Calcio)";
-    case SetSysProductModel_Aula:
-      return "Mariko (Aula, OLED)";
-    default:
-      return "unknown";
-  }
-}
 
 const char* HardwareTypeName(u64 hardware_type) {
   // SPL's value is coarser than the product model: Aula reports Mariko.
@@ -70,14 +49,6 @@ void LogHardwareInfo() {
                                                               : "handheld");
 
   if (R_SUCCEEDED(setsysInitialize())) {
-    SetSysProductModel model = SetSysProductModel_Invalid;
-    if (R_SUCCEEDED(setsysGetProductModel(&model))) {
-      Log("Product model: %s (%d)", ProductModelName(model),
-          static_cast<int>(model));
-    } else {
-      Log("Product model: unavailable");
-    }
-
     SetSysFirmwareVersion version{};
     if (R_SUCCEEDED(setsysGetFirmwareVersion(&version))) {
       Log("Firmware: %s (%u.%u.%u)", version.display_version, version.major,
@@ -127,11 +98,6 @@ void LogHardwareInfo() {
     Log("Process memory used: %llu MiB",
         static_cast<unsigned long long>(used_memory / (1024 * 1024)));
   }
-
-  const struct mallinfo heap = mallinfo();
-  Log("Heap free: %u KiB (arena %u KiB)",
-      static_cast<unsigned>(heap.fordblks / 1024),
-      static_cast<unsigned>(heap.arena / 1024));
 }
 
 }  // namespace nxbox

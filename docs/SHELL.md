@@ -35,6 +35,16 @@ cmake --build build/shell
 
 Output: `build/shell/shell/nxbox-shell.nro` (243,909 bytes at 0.1.0, GCC 16.1.0).
 
+For emulator/headless runs, disable console rendering (the headless framebuffer
+drain stalls after a few presents, and the SD log is the useful output):
+
+```
+cmake -S . -B build/shell-emu -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/horizon.cmake \
+  -DCMAKE_BUILD_TYPE=Release -DNXBOX_CONSOLE=OFF
+cmake --build build/shell-emu
+```
+
 Toolchain: devkitA64 r30-1 / GCC 16.1.0 / libnx 4.12.0 / switch-cmake 1.5.2.
 The same toolchain file builds the Edge core in `docs/BUILD_HORIZON.md`.
 
@@ -88,30 +98,60 @@ values if the clock service reports them.
   `_horizon` platform layer (#9, #15, #19).
 - The console font path and SD mount assume libnx defaults; no custom theme.
 
-## Emulator smoke test (optional, not acceptance evidence)
+## Emulator smoke test (verified, not acceptance evidence)
 
-With no console available, **Ryubing** (the maintained Ryujinx fork, MIT,
-`ryujinx.app`) can load the NRO through *File > Open App*. It is the better
-choice for this shell because it is accuracy-oriented and its source is
-inspectable; **Eden** (yuzu lineage) is more actively developed but
-game-focused, so try it only if Ryubing will not launch the NRO.
+The shell has been run under **Ryubing 1.4.0** (the maintained Ryujinx fork,
+MIT, `ryujinx.app`) with user-dumped keys and firmware 23.5.0. This is
+**emulator-tested**, not Horizon-tested, and does not satisfy the hardware
+criteria for #3.
 
-Reading Ryubing's service sources (2026-12) shows what the shell's probes
-actually return there:
+Portable layout used (outside this repository):
 
-| Probe | Ryubing behavior |
-| --- | --- |
-| `setsysGetProductModel` | not implemented in `set:sys`; logs "unavailable" |
-| `setsysGetFirmwareVersion` | implemented; real installed firmware string |
-| `splGetConfig(HardwareType)` | always `Icosa` (Erista, 0) regardless of host |
-| `clkrstGetClockRate` | call succeeds but returns the stub `0 Hz` |
-| `svcGetInfo` memory | emulator values, not hardware |
-| applet type | depends on how the NRO is loaded; the refusal path may trigger |
-| `sdmc:/nxbox` | maps to the emulator's SD card folder |
+```
+publish/
+  Ryujinx.exe
+  portable/
+    Config.json
+    system/prod.keys, title.keys
+    bis/system/Contents/registered/<nca-id>.nca/00   # firmware
+    sdcard/nxbox-shell.nro
+    sdcard/nxbox/nxbox.log
+```
 
-So an emulator run validates boot, logging, SD writes, HID and clean exit — but
-**not** model or clocks. It must never be recorded as Horizon or hardware
-evidence. It needs `prod.keys` and firmware dumped from your own console; the
-shell needs no game files. If the emulator reports a non-`Application` applet
-type, the shell intentionally exits after 5 seconds; that is the refusal path
-working, not a crash.
+Run headless:
+
+```
+Ryujinx.exe --no-gui --root-data-dir <...>\portable <...>\sdcard\nxbox-shell.nro
+```
+
+Observed log (headless, `NXBOX_CONSOLE=OFF`):
+
+```
+7147 NXBOX shell 0.1.0
+7180 Built Dec  1 2026 17:09:10
+7193 Applet type: 0 (full-RAM application)
+7193 Operation mode: docked
+7197 Firmware: 23.5.0 (23.5.0)
+7276 Hardware type: Erista (spl value 0)
+7282 CPU clock: 0 Hz (0.000 MHz)
+7283 GPU clock: 0 Hz (0.000 MHz)
+7283 Memory clock: 0 Hz (0.000 MHz)
+7284 Process memory total: 3285 MiB
+7284 Process memory used: 3281 MiB
+7284 Ready. Press + to exit.
+```
+
+What this proves and what it does not:
+
+- Proven: the NRO loads as a full-RAM application, service init and error paths
+  are sane, the SD log works, the shell survives all probes, and `fsync` per
+  line makes the log visible before exit.
+- Not meaningful: hardware type is hard-coded to Erista by Ryubing; clocks come
+  back as the `clkrst` stub (`0 Hz`); memory is the emulator's 4 GiB profile.
+- Two portability fixes came out of this run: `setsysGetProductModel` was
+  removed (Ryubing aborts the process on that unimplemented `set:sys` command;
+  `splGetConfig` is the mechanism #3 actually asks for), and every log line is
+  `fflush`+`fsync`ed so an emulated/crashing FS cannot swallow the tail.
+
+Keys and firmware stay on the tester's machine; nothing is committed. The shell
+needs no game files.

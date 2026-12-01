@@ -2,9 +2,12 @@
 
 #include <switch.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstdarg>
 #include <cstdio>
+
+#include "build_config.hpp"
 
 namespace nxbox {
 namespace {
@@ -45,13 +48,23 @@ void Log(const char* fmt, ...) {
     length = sizeof(buffer) - 1;
   }
 
+  if (g_file) {
+    const int wrote =
+        fprintf(g_file, "%llu %s\n", static_cast<unsigned long long>(NowMs()),
+                buffer);
+    if (wrote < 0 || fflush(g_file) != 0) {
+      svcOutputDebugString("NXBOX: log write failed\n", 25);
+    } else {
+      // Survive a crash and make emulated FS layers push the data out.
+      fsync(fileno(g_file));
+    }
+  }
+  // Console output is drained by consoleUpdate() in the main loop; avoid
+  // presenting per line (headless emulators can stall on repeated updates).
+#if NXBOX_CONSOLE
   printf("[NXBOX %8llu ms] %s\n", static_cast<unsigned long long>(NowMs()),
          buffer);
-  if (g_file) {
-    fprintf(g_file, "%llu %s\n", static_cast<unsigned long long>(NowMs()),
-            buffer);
-    fflush(g_file);
-  }
+#endif
 }
 
 }  // namespace nxbox

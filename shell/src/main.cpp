@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include "build_config.hpp"
 #include "hw.hpp"
 #include "log.hpp"
 
@@ -28,7 +29,9 @@ int RunAppletModeRefusal() {
     if (padGetButtonsDown(&pad) & HidNpadButton_Plus) {
       break;
     }
+#if NXBOX_CONSOLE
     consoleUpdate(nullptr);
+#endif
     svcSleepThread(kFrameSleepNs);
   }
   return 1;
@@ -40,7 +43,9 @@ int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
 
+#if NXBOX_CONSOLE
   consoleInit(nullptr);
+#endif
   nxbox::LogOpen();
 
   nxbox::Log("NXBOX shell %s", NXBOX_VERSION);
@@ -49,7 +54,9 @@ int main(int argc, char** argv) {
   if (appletGetAppletType() != AppletType_Application) {
     const int result = RunAppletModeRefusal();
     nxbox::LogClose();
+#if NXBOX_CONSOLE
     consoleExit(nullptr);
+#endif
     return result;
   }
 
@@ -69,12 +76,16 @@ int main(int argc, char** argv) {
     if (down & HidNpadButton_Plus) {
       break;
     }
+#if NXBOX_CONSOLE
     consoleUpdate(nullptr);
+#endif
     svcSleepThread(kFrameSleepNs);
   }
 
   nxbox::Log("Shutting down cleanly.");
   nxbox::LogClose();
+#if NXBOX_CONSOLE
   consoleExit(nullptr);
+#endif
   return 0;
 }
