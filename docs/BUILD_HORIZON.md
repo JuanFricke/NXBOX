@@ -149,7 +149,9 @@ Not proven:
 
 1. Add `xenia-base` object-code dependencies for linking: build `fmt` as a
    static library instead of `FMT_HEADER_ONLY`, xbyak util (Horizon stub),
-   mbedtls, mspack, capstone, zlib-ng (configure step).
+   mbedtls, mspack, capstone, zlib-ng (configure step). The NXBOX platform
+   layer (`platform/`, see `docs/PLATFORM.md`) already supplies `xe::Clock` and
+   heap `xe::memory`; threading and file views are the next slices.
 2. Write the first `_horizon.cc` files: `memory_horizon.cc` (heap + libnx JIT),
    `threading_horizon.cc` (libnx threads), `clock_horizon.cc`
    (`svcGetSystemTick`), `filesystem_horizon.cc` (devoptab), `logging_horizon.cc`.

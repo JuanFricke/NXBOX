@@ -64,6 +64,8 @@ The portable core now cross-compiles for Horizon: `xenia-base`, `xenia-cpu` and 
 
 A native M1 shell NRO also builds ([docs/SHELL.md](docs/SHELL.md)): it detects full-RAM vs applet mode, logs the Erista/Mariko model, firmware and CPU/GPU/memory clocks, polls HID, and writes to `sdmc:/nxbox/nxbox.log`. It is build-verified and emulator-smoke-tested under Ryubing with real firmware; it has not run on hardware yet.
 
+The Horizon platform layer has started ([docs/PLATFORM.md](docs/PLATFORM.md)): `platform/` provides `xe::Clock` and `xe::memory` for Horizon — heap allocation and count ticks work, fixed-address reservation and permission changes fail honestly until the guest-memory strategy (#15) is chosen. A probe NRO runs in Ryubing.
+
 ### Initial target tier
 
 Xbox Live Arcade, indie, and XNA titles first. Large retail 3D games are a stretch goal and must not drive early design decisions.

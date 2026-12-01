@@ -15,3 +15,4 @@ endif()
 # tools/build-horizon.sh until the _horizon platform layer exists.
 
 add_subdirectory(shell)
+add_subdirectory(platform)
