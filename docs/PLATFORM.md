@@ -10,9 +10,15 @@ stays untouched, NXBOX code stays in NXBOX.
 
 ```
 platform/
+  src/a64_code_cache_horizon.cc  Edge A64CodeCache on libnx jitCreate
+  src/a64_code_cache_horizon.h   NXBOX accessors used by the probe
   src/clock_horizon.cc    xe::Clock platform ticks/wall clock
-  src/memory_horizon.cc   xe::memory heap allocation/protection
+  src/debugging_horizon.cc xe::debugging + console/message-box stubs
+  src/fiber_horizon.cc    xe::threading::Fiber over a context switch
+  src/fiber_switch_arm64.S AAPCS64 callee-saved context switch
+  src/memory_horizon.cc   xe::memory heap allocation/protection/views
   probe/main.cpp          NRO that exercises the slice and writes a log
+  codecachetest/main.cpp  NRO that places and patches code in the cache
 ```
 
 Build:
@@ -46,9 +52,10 @@ Implemented and probed:
 | `Clock::QueryHostSystemTime` | newlib `time()` + 1601→1970 offset |
 | `QueryHostUptimeMillis` / `QueryHostInterruptTime` | derived from the tick counter |
 
-Deliberately not implemented yet: file mappings/views, `ReserveFileViewPages`,
-aliasing, and executable page permissions. These depend on the guest-memory
-strategy in #15 and on libnx `jitCreate` (#4).
+Deliberately not implemented: file mappings/views (`CreateFileMappingHandle`,
+`MapFileView`, `ReserveFileViewPages`) return failure, and executable page
+permissions are unavailable. Guest memory aliasing depends on the strategy in
+#15; JIT memory comes from libnx `jitCreate` (#4) instead of `Protect`.
 
 ### Probe result (Ryubing 1.4.0, emulator)
 
@@ -115,6 +122,7 @@ kernel/GPU will need, on libnx primitives:
 | `Mutant` | owner thread ID + recursion count; recursive acquire, owner-checked release |
 | `Wait`/`NanoWait`/`SignalAndWait`/`WaitAny`/`WaitAll` | deadline-based waits; `WaitAll` consumes every handle, `WaitAny` only the winner |
 | `Timer` | one worker thread per timer; one-shot/repeating, synchronization vs manual reset |
+| `Fiber` | per-fiber heap stack + the AAPCS64 context switch in `fiber_switch_arm64.S`; `Create`, `CreateFromThread`, `SwitchTo`, `Restart`, `SetTerminated` |
 | TLS | `threadTlsAlloc/Get/Set/Free` |
 | `Sleep`/`NanoSleep`/`MaybeYield`/`SyncMemory` | `svcSleepThread`, `dmb ish` |
 
@@ -122,21 +130,27 @@ Design: one process-wide `Mutex` + `CondVar` guards all wait state. That is
 simple and correct; the POSIX code uses per-handle locks, so if guest
 synchronization becomes a bottleneck this is the first thing to split.
 
+Fiber notes: the context switch saves/restores x19–x30 and d8–d15 and switches
+SP. `x18` is platform-reserved and untouched; FPCR/FPSR are not saved, matching
+the POSIX implementation. There is no guard page (Horizon has no `mprotect` or
+fault handler), so `IsStackOverflowFault()` always returns false. An adopted
+thread fiber captures its context on the first switch away; switching a fiber
+across host threads is undefined, as in Boost.Context.
+
 Deviations documented in code:
 
 - `Pulse()` on a manual-reset event is approximated as `Set()`.
 - Abandoned-mutant detection (`kAbandoned`) is not implemented.
-- `Fiber` is not implemented; only the kernel/exception paths need it.
 - One host thread per timer; a shared timer queue is the next optimization.
 - `set_name` stores the name but libnx has no current-thread rename API.
 
 ### Probe
 
-`platform/threadtest` runs 35 checks: sleep timing, thread ID, TLS, manual/auto
+`platform/threadtest` runs 47 checks: sleep timing, thread ID, TLS, manual/auto
 events, semaphore counts, recursive mutant, thread create/join and
-`GetCurrentThread`, WaitAny index, WaitAll timeout/consume, one-shot and
-repeating timers. Under Ryubing **all 35 pass**; `Sleep(10 ms)` measures ~14 ms
-because of emulator scheduling, not hardware.
+`GetCurrentThread`, fiber adopt/switch/return/restart, WaitAny index, WaitAll
+timeout/consume, one-shot and repeating timers. Under Ryubing **all 47 pass**;
+`Sleep(10 ms)` measures ~15 ms because of emulator scheduling, not hardware.
 
 ## JIT buffer probe (#4)
 
@@ -158,11 +172,16 @@ All buffers execute and patch correctly. Transition time scales with buffer
 size, because a W^X transition is whole-buffer; there is no per-page protection
 API. Consequences for the Edge code cache:
 
-- If hardware uses `JitType_SetProcessMemoryPermission` (likely without a
-  kernel patch on ≥5.0), every patch rides a whole-buffer transition. A 1 GiB
-  cache would be very expensive; batch writes, or use a smaller buffer.
-- `JitType_CodeMemory` keeps simultaneous RW/RX aliases and avoids the
-  transition, but needs the kernel patch on ≥5.0.
+- The transition is only needed once, not per patch. Once the RX window exists,
+  writes continue through the RW alias (`src_addr` for type 0, the code-memory
+  RW mapping for type 1) and only per-range cache maintenance is required. The
+  port never calls `jitTransitionToWritable()` after `Initialize()`.
+- `JitType_CodeMemory` keeps simultaneous RW/RX aliases; the one-time
+  `jitTransitionToExecutable()` flush is the whole-buffer cost measured at
+  617 ms for 1 GiB in the code cache probe (below).
+- `JitType_SetProcessMemoryPermission` (likely without a kernel patch on ≥5.0)
+  pays a map + permission call once instead of the flush, and then behaves the
+  same.
 - Ryubing reports `type=1` (CodeMemory); real hardware may report type 0
   depending on Atmosphère. Do not treat the emulator value as representative.
 
@@ -182,19 +201,86 @@ streams those). `ChunkedMappedMemoryWriter` (trace writing) is not implemented.
 Probe (`platform/mappedtest`): 64-byte file, read-only open, slice, read-write
 modify + flush, reopen and verify the byte changed — all pass under Ryubing.
 
+## Slice 5: A64 code cache on libnx JIT (#4)
+
+`platform/src/a64_code_cache_horizon.cc` supplies `A64CodeCache::Create()` and
+replaces `CodeCacheBase::Initialize()` for Horizon. The base implementation
+needs a file mapping and fixed addresses; libnx `jitCreate` already provides the
+two views the cache wants:
+
+| Cache concept | Horizon source |
+| --- | --- |
+| write base | `jitGetRwAddr()` |
+| execute base | `jitGetRxAddr()` |
+| 1 GiB buffer | `jitCreate(&jit, kGeneratedCodeSize)` (1 GiB after rounding) |
+| commit batching | disabled; the JIT buffer is fully committed |
+| fast indirection | never; encoded path only |
+| indirection table | 512 MiB committed heap block, every chunk marked committed |
+| unwind registration | none (`LookupUnwindInfo` is null, `RequestUnwindReservation` is empty) |
+
+W^X: `jitTransitionToExecutable()` is called once at Initialize and never
+reversed, because the writable and executable aliases stay mapped for the life
+of the cache (both libnx JIT types behave this way once the RX window exists).
+Writes go through the RW alias; `FlushCodeRange` then cleans the D-cache by the
+RW address and invalidates the I-cache by the RX address. This required making
+`A64CodeCache::FlushCodeRange` virtual (`patches/xenia-edge/0002-...`) — CRTP
+dispatch previously called the non-virtual base and invalidated only the write
+alias, which the probe caught as a stale patch.
+
+Fast indirection is impossible on Horizon: it needs the code below 4 GiB and
+the table at fixed `0x80000000`, while libnx placed the probe buffers at
+`0x47A810000`/`0x6317BE000` even on the host. Encoded slots only need rel32
+offsets inside the cache or tagged indexes into the 64-bit side table, so they
+work at any address.
+
+Probe (`platform/codecachetest`): place `mov w0, #42; ret` through
+`PlaceHostCode`, execute, patch it to return 7 through `PatchCode`, execute
+again, then exercise `CommitExecutableRange`, internal and external
+`AddIndirection64`, `ResetIndirectionRange`, and `LookupFunction` by start PC
+and by PC inside the function. Under Ryubing **all checks pass** (representative
+run; emulator numbers move by roughly 5–10% between runs):
+
+```
+Initialize -> 1 in 898 ms
+jit type=1 size=1024 MiB
+init breakdown: jitCreate=109 ms transition=617 ms table=165 ms
+execute_base=0x64ac09000 total=0x3fffffff encoded=1
+indirection table=0x240016000 bias=0x1c0016000
+PlaceHostCode -> exec=0x64ac09000 write=0x384229000 in 4 ms
+PatchCode -> 3 ms
+teardown -> 216 ms
+failures: 0
+```
+
+The 617 ms transition is the whole-buffer `armDCacheFlush` +
+`armICacheInvalidate` that libnx performs for `JitType_CodeMemory`. It is paid
+once. A per-patch transition at this size would be unusable, which settles the
+design: never call `jitTransitionToWritable()` after startup. On hardware with
+`JitType_SetProcessMemoryPermission` the one-time cost is a map + permission
+call instead. These are emulator numbers; #4 still needs the Switch run.
+
+Memory cost: 1 GiB code buffer + 512 MiB indirection table (~1.5 GiB) before
+guest RAM. This fits the emulator's 3.2 GiB full-RAM profile; the hardware
+measurement should record the real free-heap margin.
+
 ## What is still missing
 
-- **Full threading API.** Implemented for the API surface in slice 3, with the
-  deviations listed above (Fiber, abandoned mutants, Pulse manual-reset,
-  per-timer worker). Hardware timing/affinity work is #9.
-- **File mappings / guest memory views.** `CreateFileMappingHandle`,
-  `MapFileView`, `ReserveFileViewPages` are still absent — these are the guest
-  aliasing path, distinct from `MappedMemory` (file contents, now implemented).
-  The code cache and guest memory need them (#4, #15).
-- **Real XexModule** and the kernel/emulator chain (M5).
-- **Executable permissions.** `Protect(RX)` is still unsupported; JIT memory
-  must come from libnx `jitCreate` (#4). The standalone probe exists, but the
-  Edge code cache has not been moved onto it.
+- **Threading hardware work.** The API surface is complete (including Fiber);
+  `WaitAll`/`WaitAny` consume semantics and timer behavior are host/emulator
+  tested. Timing, affinity and spin-wait behavior on hardware are #9.
+- **Guest memory aliasing.** `CreateFileMappingHandle`, `MapFileView`,
+  `ReserveFileViewPages` return honest failures — these are the guest aliasing
+  path, distinct from `MappedMemory` (file contents, implemented). The strategy
+  is blocked on #15.
+- **Executable trampoline memory for `A64Backend`.** The backend constructor
+  allocates one RWX heap block for guest trampolines, which Horizon cannot
+  provide. It needs a second libnx JIT buffer with the same write/execute split
+  as the code cache (M2 follow-up).
+- **Fault handling.** `ExceptionHandler::Install` is not implemented; there is
+  no resumable user fault handler. MMIO and write-watching must not depend on
+  faults (#15).
+- **Real XexModule** and the kernel/emulator chain (M5), including the GCC 16
+  union fix.
 
 ## Findings
 
@@ -207,17 +293,20 @@ modify + flush, reopen and verify the byte changed — all pass under Ryubing.
   memory for those requests would silently corrupt the guest layout, so the
   implementation returns null and logs once. The guest-memory decision is #15.
 - **Reserve-only cannot be represented.** There is no `PROT_NONE`-style
-  reservation for EL0; committing is the only allocation primitive.
+  reservation for EL0; committing is the only allocation primitive. The code
+  cache therefore pre-commits its whole 512 MiB indirection table; a sparse
+  table would need an upstream layout change.
 - **Permissions are binary.** Heap is RW; there is no mprotect. Executable code
   must come from libnx `jitCreate`, not from `Protect`.
+- **CRTP hid an alias bug.** `CodeCacheBase` dispatches `FlushCodeRange` through
+  `A64CodeCache`, so a derived override was never called. The probe's patch test
+  caught the stale instruction. Patch 0002 makes the hook virtual.
 
 ## Next slices
 
-1. Full `threading_horizon.cc` — libnx threads, events, mutexes, TLS,
-   `WaitMultiple`; #9 owns the scheduling questions.
+1. `A64Backend` bring-up: allocate guest trampolines from a second libnx JIT
+   buffer, add the honest `ExceptionHandler` stub, and create a Processor.
 2. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
    between aliasing candidates and a software TLB. The honest current answer is
    "one view, no aliasing".
 3. The real `XexModule`/kernel chain (M5), including the GCC 16 union fix.
-4. Link `libxenia-cpu.a` + `libxenia-cpu-backend-a64.a` into a runnable NRO that
-   creates a Processor (the scan proves symbol resolution, not runtime).

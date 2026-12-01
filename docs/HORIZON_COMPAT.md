@@ -84,14 +84,16 @@ is a design input for #15, #16, and #10 (filesystem/audio error paths).
 | Implementations | `JitType_CodeMemory` (`svcCreateCodeMemory` + `svcControlCodeMemory`) or `JitType_SetProcessMemoryPermission` (unmap/map + `svcSetProcessMemoryPermission`) |
 | Fixed address | **no** — libnx picks addresses via `virtmemFindCodeMemory`; Edge's 0xA0000000 execute base and 0x80000000 indirection table cannot be requested |
 | CodeMemory on ≥5.0.0 | "only usable with a kernel patch, as `svcControlCodeMemory` now errors if it's used under the same process which owns the object" (`nx/source/kernel/jit.c`) |
-| W^X toggling | `SetProcessMemoryPermission` path unmaps/maps the **whole buffer**; no writable-while-executing without CodeMemory |
-| Cache maintenance | `armDCacheFlush` / `armICacheInvalidate` (CodeMemory path does both on transition) |
-| Size | `jitCreate` allocates the RW source with `__libnx_aligned_alloc`; 1 GiB is unproven in full-RAM mode |
+| W^X toggling | Once the RX window exists, the RW alias stays writable for both types. Writes need only range cache maintenance; `jitTransitionToExecutable` is whole-buffer when called |
+| Cache maintenance | `armDCacheFlush` by the RW alias + `armICacheInvalidate` by the RX alias (different VAs) |
+| Size | 1 GiB `jitCreate` verified under Ryubing's full-RAM profile; hardware unmeasured |
 
-**Port consequence:** Edge's code cache must start in its encoded-indirection
-mode (OS-chosen table and code base) and its write/patch paths must batch writes
-behind a W^X transition, or the build must require the CodeMemory kernel patch.
-Both are measured in #4.
+**Port consequence:** Edge's code cache runs in encoded-indirection mode
+(OS-chosen table and code base), transitions once at startup, and then writes
+through the RW alias while invalidating the RX alias. It does not need to batch
+writes behind W^X transitions, so the CodeMemory kernel patch is not required
+for correctness. `platform/src/a64_code_cache_horizon.cc` and the
+`nxbox-codecachetest` probe implement and measure this; hardware is still #4.
 
 ## 4. Threads, TLS, affinity, priorities
 
@@ -101,8 +103,8 @@ Both are measured in #4.
 | Native TLS (`pthread_key`) | `threadTlsAlloc/Get/Set/Free`; EL0 TLS via `tpidrro_el0` | `armGetTls()` in libnx `arm/tls.h` |
 | 6 guest hardware threads | cores 0–2 only via hbloader | `svcSetThreadCoreMask` (0x0F); NPDM core mask limits 0–2 |
 | Priorities | 28–59 for hbloader NRO | `svcSetThreadPriority` (0x0D); 0 is highest |
-| Stack overflow detection | `Fiber::IsStackOverflowFault` in Edge relies on signals | rewrite; use guard pages + explicit checks |
-| Fibers | `boost_context` (`src/xenia/base/threading_fiber.cc`) | context switch needs its own stack; portability to Horizon is unproven but self-contained |
+| Stack overflow detection | `Fiber::IsStackOverflowFault` in Edge relies on signals | not implementable from EL0; Horizon returns false (no guard pages) |
+| Fibers | `boost_context` (`src/xenia/base/threading_fiber.cc`) | replaced by an AAPCS64 context switch in `platform/src/fiber_switch_arm64.S`; API verified under Ryubing |
 | Host thread handles | kernel handles | `WaitHandle` maps naturally to `KReadableEvent`/`KThread` |
 
 The libnx scheduler has no `sched_setaffinity`-equivalent beyond

@@ -22,8 +22,9 @@ cmake --build build/shell
 | --- | --- | --- | --- |
 | `nxbox-shell.nro` | `nxbox/nxbox.log` | M1 lifecycle, model, firmware, clocks, HID | model + real clocks; `+` exits; append across launches |
 | `nxbox-platform-probe.nro` | `nxbox/platform-probe.log` | page size, heap allocator, fixed-address failure, ticks | `4096`, heap alloc non-null, fixed `0x0`, tick delta ≈ 10 ms for a 10 ms sleep |
-| `nxbox-threadtest.nro` | `nxbox/threadtest.log` | threading primitives | 35 `PASS`, `failures: 0` |
+| `nxbox-threadtest.nro` | `nxbox/threadtest.log` | threading primitives including fibers | 47 `PASS`, `failures: 0` |
 | `nxbox-jitprobe.nro` | `nxbox/jitprobe.log` | libnx JIT type and W^X transition cost | sizes execute/patch; record `type=` and transition ms per size |
+| `nxbox-codecachetest.nro` | `nxbox/codecachetest.log` | Edge's A64 code cache on libnx JIT | all `PASS`, `failures: 0`; record `jit type=`, 1 GiB init breakdown, place/patch ms |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 
@@ -37,8 +38,8 @@ For every run, record:
 - launch method (hbmenu title override or forwarder),
 - the full log from `sdmc:/nxbox/`.
 
-Paste results into the matching issue: shell → #3, JIT → #4, threading → #9,
-platform probe → #15, mapped memory/link test → #11.
+Paste results into the matching issue: shell → #3, JIT → #4, code cache → #4/#5,
+threading/fibers → #9, platform probe → #15, mapped memory/link test → #11.
 
 ## Labelling
 
@@ -50,5 +51,13 @@ the two in benchmark tables.
 
 The probe prints `type=`. `0` means `svcSetProcessMemoryPermission` (whole-buffer
 W^X transitions); `1` means CodeMemory (simultaneous RW/RX, needs the kernel
-patch on ≥5.0). The transition timings at each buffer size decide whether Edge's
-1 GiB code cache needs batching, a smaller buffer, or the CodeMemory requirement.
+patch on ≥5.0). The transition timings at each buffer size measure the libnx
+cost; the 1 GiB code cache pays it once at startup, never per patch.
+
+The code cache has a direct answer path: `nxbox-codecachetest` creates the real
+1 GiB cache, so its `init breakdown` line is the number that matters. If
+`type=0`, the one-time cost is the map + permission call; if `type=1`, it is the
+whole-buffer flush. In both cases the port writes through the RW alias and only
+cleans/invalidates the written range afterwards, so the per-patch cost should
+stay in the low milliseconds. If a patch instead takes hundreds of
+milliseconds, the cache fell back to a W^X toggle somewhere — record it.

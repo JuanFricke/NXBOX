@@ -130,6 +130,63 @@ int main(int, char**) {
     thread.reset();
   }
 
+  // Fibers: adopt the calling thread, run two fibers cooperatively, restart
+  // one. A fiber pointer is only valid while the unique_ptr is alive.
+  auto thread_fiber = xe::threading::Fiber::CreateFromThread();
+  Check(thread_fiber != nullptr, "fiber adopt current thread");
+  Check(xe::threading::Fiber::GetCurrentFiber() == thread_fiber.get(),
+        "current fiber is the adopted thread");
+
+  int fiber_sequence = 0;
+  bool fiber_a_finished = false;
+  xe::threading::Fiber* fiber_b_ptr = nullptr;
+  xe::threading::Fiber* main_fiber = thread_fiber.get();
+
+  auto fiber_a = xe::threading::Fiber::Create({}, [&]() {
+    fiber_sequence = fiber_sequence * 10 + 1;
+    fiber_b_ptr->SwitchTo();
+    fiber_sequence = fiber_sequence * 10 + 4;
+    main_fiber->SwitchTo();
+    fiber_a_finished = true;
+  });
+  auto fiber_b = xe::threading::Fiber::Create({}, [&]() {
+    fiber_sequence = fiber_sequence * 10 + 2;
+    main_fiber->SwitchTo();
+  });
+  fiber_b_ptr = fiber_b.get();
+
+  Check(fiber_a != nullptr && fiber_b != nullptr, "fiber create");
+  if (fiber_a && fiber_b) {
+    fiber_a->SwitchTo();
+    Check(fiber_sequence == 12, "fiber switch order A then B");
+    Check(xe::threading::Fiber::GetCurrentFiber() == main_fiber,
+          "control returned to the adopted fiber");
+
+    fiber_a->SwitchTo();
+    Check(fiber_sequence == 124, "fiber resumes after nested switch");
+    Check(xe::threading::Fiber::GetCurrentFiber() == main_fiber,
+          "control returned to main after resume");
+
+    fiber_a->SwitchTo();
+    Check(fiber_a_finished, "fiber start routine ran to completion");
+    Check(xe::threading::Fiber::GetCurrentFiber() == main_fiber,
+          "returning fiber hands control back");
+  }
+
+  int restart_count = 0;
+  auto restart_fiber =
+      xe::threading::Fiber::Create({}, [&]() { ++restart_count; });
+  if (restart_fiber) {
+    restart_fiber->SwitchTo();
+    Check(restart_count == 1, "fiber start routine runs once");
+    restart_fiber->Restart();
+    restart_fiber->SwitchTo();
+    Check(restart_count == 2, "restarted fiber runs the routine again");
+    restart_fiber.reset();
+  }
+  fiber_a.reset();
+  fiber_b.reset();
+
   auto any_a = xe::threading::Event::CreateAutoResetEvent(false);
   auto any_b = xe::threading::Event::CreateAutoResetEvent(false);
   any_b->Set();

@@ -77,6 +77,8 @@ apply_patch() {
 
 apply_patch "$EDGE" \
   "$ROOT/patches/xenia-edge/0001-horizon-minimal-build.patch"
+apply_patch "$EDGE" \
+  "$ROOT/patches/xenia-edge/0002-a64-code-cache-virtual-flush.patch"
 apply_patch "$EDGE/third_party/xbyak_aarch64" \
   "$ROOT/patches/xbyak-aarch64/0001-horizon-port.patch"
 

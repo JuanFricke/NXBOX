@@ -1,6 +1,11 @@
+enable_language(ASM)
+
 add_library(nxbox-platform STATIC
+  src/a64_code_cache_horizon.cc
   src/clock_horizon.cc
   src/debugging_horizon.cc
+  src/fiber_horizon.cc
+  src/fiber_switch_arm64.S
   src/filesystem_horizon.cc
   src/libc_horizon.cc
   src/mapped_memory_horizon.cc
@@ -9,9 +14,14 @@ add_library(nxbox-platform STATIC
 )
 
 target_compile_features(nxbox-platform PRIVATE cxx_std_20)
+# Edge's minimal third-party fmt target is header-only. Sources that include
+# Edge headers directly (platform, probes) must opt in too, or they reference
+# out-of-line fmt symbols and pull unrelated Edge objects into the link.
+target_compile_definitions(nxbox-platform PUBLIC FMT_HEADER_ONLY)
 target_include_directories(nxbox-platform PUBLIC
   ${CMAKE_SOURCE_DIR}/external/xenia-edge
   ${CMAKE_SOURCE_DIR}/external/xenia-edge/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 # Edge's guest-memory implementation lives in the loose xenia-core sources,
@@ -42,4 +52,5 @@ add_subdirectory(threadtest)
 add_subdirectory(jitprobe)
 if(NXBOX_LINK_EDGE)
   add_subdirectory(linktest)
+  add_subdirectory(codecachetest)
 endif()

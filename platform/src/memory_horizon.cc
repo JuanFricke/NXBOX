@@ -117,5 +117,72 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
   return true;
 }
 
+// File-backed views (the guest-memory aliasing path).
+//
+// These are intentionally honest failures, not silent heap copies: Xenia's
+// guest layout relies on the same bytes being visible through several views.
+// The strategy is issue #15. MappedMemory, which only needs file *contents*,
+// has its own implementation in mapped_memory_horizon.cc.
+FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path,
+                                          size_t length, PageAccess access,
+                                          bool commit) {
+  (void)path;
+  (void)length;
+  (void)access;
+  (void)commit;
+  WarnOnce("NXBOX: CreateFileMappingHandle is unsupported\n");
+  return kFileMappingHandleInvalid;
+}
+
+void CloseFileMappingHandle(FileMappingHandle handle,
+                            const std::filesystem::path& path) {
+  (void)handle;
+  (void)path;
+}
+
+void* MapFileView(FileMappingHandle handle, void* base_address, size_t length,
+                  PageAccess access, size_t file_offset) {
+  (void)handle;
+  (void)base_address;
+  (void)length;
+  (void)access;
+  (void)file_offset;
+  WarnOnce("NXBOX: MapFileView is unsupported\n");
+  return nullptr;
+}
+
+bool UnmapFileView(FileMappingHandle handle, void* base_address,
+                   size_t length) {
+  (void)handle;
+  (void)base_address;
+  (void)length;
+  return false;
+}
+
+bool ReserveFileViewPages(void* base_address, size_t length) {
+  (void)base_address;
+  (void)length;
+  WarnOnce("NXBOX: ReserveFileViewPages is unsupported\n");
+  return false;
+}
+
+void* MapFileViewPages(FileMappingHandle handle, void* base_address,
+                       size_t length, PageAccess access, size_t file_offset) {
+  (void)handle;
+  (void)base_address;
+  (void)length;
+  (void)access;
+  (void)file_offset;
+  return nullptr;
+}
+
+bool ReleaseFileViewPages(FileMappingHandle handle, void* base_address,
+                          size_t length) {
+  (void)handle;
+  (void)base_address;
+  (void)length;
+  return false;
+}
+
 }  // namespace memory
 }  // namespace xe

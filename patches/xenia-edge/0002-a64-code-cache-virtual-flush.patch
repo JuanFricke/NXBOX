@@ -1,0 +1,16 @@
+diff --git a/src/xenia/cpu/backend/a64/a64_code_cache.h b/src/xenia/cpu/backend/a64/a64_code_cache.h
+index c1a021b..d80ed65 100644
+--- a/src/xenia/cpu/backend/a64/a64_code_cache.h
++++ b/src/xenia/cpu/backend/a64/a64_code_cache.h
+@@ -29,7 +29,10 @@ class A64CodeCache : public CodeCacheBase<A64CodeCache> {
+ 
+   // CRTP hooks for CodeCacheBase.
+   void FillCode(void* write_address, size_t size);
+-  void FlushCodeRange(void* address, size_t size);
++  // Virtual so a platform implementation whose write and execute views are
++  // different addresses (Horizon's libnx JIT aliases) can invalidate the
++  // instruction cache by the execute address.
++  virtual void FlushCodeRange(void* address, size_t size);
+ 
+   // Virtual for platform-specific overrides (_win.cc / _posix.cc).
+   virtual UnwindReservation RequestUnwindReservation(uint8_t* entry_address) {

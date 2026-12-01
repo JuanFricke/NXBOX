@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Two patch files are kept in `patches/`; the script applies them idempotently
+Three patch files are kept in `patches/`; the script applies them idempotently
 and handles LF/CRLF worktrees.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
@@ -106,6 +106,12 @@ and handles LF/CRLF worktrees.
 | --- | --- |
 | Do not enable/use the mmap allocator on `__SWITCH__`; do not include `<sys/mman.h>` | newlib has no mmap; Edge supplies its own `XbyakA64Allocator` and `useProtect()` is false |
 | `protect()` early-out on `__SWITCH__` | `PROT_*` constants are unavailable; JIT permissions are owned by libnx `jitCreate` |
+
+### `patches/xenia-edge/0002-a64-code-cache-virtual-flush.patch`
+
+| Change | Why |
+| --- | --- |
+| Make `A64CodeCache::FlushCodeRange` virtual | `CodeCacheBase` dispatches the hook through `A64CodeCache` (CRTP), so a Horizon override was never called and patches kept stale instructions at the RX alias. The code cache probe caught this; see `docs/PLATFORM.md` slice 5. |
 
 ## Failure table (what broke and why)
 
@@ -136,28 +142,29 @@ Proven:
 
 Not proven:
 
-- **Linking an NRO.** The archives have intentionally unresolved externals
-  (`xe::memory::*`, `xe::threading::*`, `xe::Fiber`, `fmt` object code, mbedtls,
-  capstone, xbyak's util). A `_horizon.cc` platform layer is required first
-  (#3, #9, #15).
-- PPC test execution (#5) and JIT code placement (#4).
-- Release timings. Both configurations compile, but no runtime numbers exist.
+- **The full backend/kernel link.** `nxbox-codecachetest` links and runs
+  `libxenia-base` plus Edge's `A64CodeCache` on libnx JIT memory, and the thread
+  probe exercises the platform layer. The rest of the a64 backend still needs
+  guest-trampoline JIT memory and an exception-handler stub before a Processor
+  can be created (see `docs/PLATFORM.md`).
+- PPC test execution (#5). JIT code placement itself is now covered by
+  `nxbox-codecachetest` under Ryubing (#4).
+- Release timings and memory margin on hardware. Both configurations compile,
+  but the only runtime numbers are emulator numbers.
 - Archive size hygiene. `-g` is kept in Release; whether the final NRO can be
   stripped enough to fit next to a 512 MiB guest is unmeasured.
 
 ## Next steps
 
-1. Add `xenia-base` object-code dependencies for linking: build `fmt` as a
-   static library instead of `FMT_HEADER_ONLY`, xbyak util (Horizon stub),
-   mbedtls, mspack, capstone, zlib-ng (configure step). The NXBOX platform
-   layer (`platform/`, see `docs/PLATFORM.md`) already supplies `xe::Clock` and
-   heap `xe::memory`; threading and file views are the next slices.
-2. Write the first `_horizon.cc` files: `memory_horizon.cc` (heap + libnx JIT),
-   `threading_horizon.cc` (libnx threads), `clock_horizon.cc`
-   (`svcGetSystemTick`), `filesystem_horizon.cc` (devoptab), `logging_horizon.cc`.
-3. `main.cc` + `nx_create_nro()` for issue #3.
-4. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift.
+1. Add the remaining object-code dependencies when a consumer needs them:
+   mbedtls, mspack, capstone, zlib-ng (configure step). `fmt` is header-only and
+   the xbyak_aarch64 object code is built by `platform/` already.
+2. `A64Backend` bring-up: guest-trampoline JIT memory (a second libnx JIT
+   buffer with the code cache's write/execute split), an honest
+   `ExceptionHandler` stub, then create a Processor and run the PPC tests (#5).
+3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
+   stable, to catch GCC/devkitPro drift. The patch set is now three files
+   (`0001`, `0002`, xbyak).
 
 ## Reproduction notes
 
