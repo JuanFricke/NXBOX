@@ -58,6 +58,8 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/RESEARCH.md](docs/RESEARCH.md) 
 
 There is no emulator build yet. The first milestone is the **M0 speed gate**: build Xenia Edge for ARM64 Linux, run it with the null GPU backend on a Switch booted into L4T Linux, and measure CPU-side speed on a target tier of titles at stock and overclocked clocks. L4T is a measurement rig only; the product remains a native Horizon NRO.
 
+The M0 source audit is done: [docs/AUDIT_EDGE.md](docs/AUDIT_EDGE.md) (subsystems, JIT, memory, GPU, build), [docs/HORIZON_COMPAT.md](docs/HORIZON_COMPAT.md) (Horizon API matrix ordered by speed impact), and [docs/LICENSES.md](docs/LICENSES.md) (pinned dependency SHAs and licenses). Two findings shape the next steps: no libnx API appears to give an NRO general-purpose guest-memory aliasing, and no user-mode resumable fault handler exists, so the port must plan for a software TLB and fault-free MMIO unless a hardware probe in issue #15 proves otherwise.
+
 ### Initial target tier
 
 Xbox Live Arcade, indie, and XNA titles first. Large retail 3D games are a stretch goal and must not drive early design decisions.

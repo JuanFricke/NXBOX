@@ -1,5 +1,14 @@
 # Research map
 
+## Status
+
+First source audit of the pinned base is complete:
+[docs/AUDIT_EDGE.md](AUDIT_EDGE.md) (subsystems, JIT, memory, GPU, build),
+[docs/HORIZON_COMPAT.md](HORIZON_COMPAT.md) (API matrix by speed impact), and
+[docs/LICENSES.md](LICENSES.md) (pinned SHA + license inventory). Everything
+below is the original research starting point, corrected where the audit
+contradicted it.
+
 ## Primary codebases
 - [Xenia Edge](https://github.com/has207/xenia-edge): the base. Audit its AArch64 backend, memory model, GPU abstraction, kernel, and platform assumptions. Initial reference commit: `3beb2d88a84a0b877f0a0d77e6f6c60350fdd4d2` (re-pin during M0).
 - [Xenia Canary](https://github.com/xenia-canary/xenia-canary) and [upstream Xenia](https://github.com/xenia-project/xenia): reference implementations and compatibility knowledge.
@@ -8,12 +17,12 @@
 - [devkitA64](https://github.com/devkitPro/devkitA64): Switch toolchain.
 - [deko3d](https://github.com/devkitPro/deko3d): native Switch GPU API and DKSH shader format.
 - [UAM](https://github.com/devkitPro/uam): GLSL → DKSH compiler based on mesa and nouveau's nv50_ir. Requires explicit bindings; supports 16 UBOs, 16 SSBOs, 32 samplers, and 8 images per stage; no transform feedback.
-- [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross): SPIR-V → GLSL, as Edge's Metal backend already uses it for SPIR-V → MSL.
+- [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross): SPIR-V → GLSL, and the non-default path Edge's Metal backend uses for SPIR-V → MSL. Note: the Metal backend's **default** path is SPIR-V → DXIL (Mesa `spirv_to_dxil`) → AIR via Apple's closed-source Metal Shader Converter, so only the SPIRV-Cross submodule and the concept are reusable. Apache-2.0.
 - [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere): loader behavior for hbloader and title override (NPDM, core mask, memory pool).
 
 ## Known starting points in Xenia Edge
 Verify these at the pinned commit before relying on them.
-- `src/xenia/cpu/backend/a64/`: AArch64 JIT backend. The code cache keeps separate write and execute bases, which matches Horizon's dual RW/RX JIT mapping. LSE atomics are feature-gated with an `ldaxr`/`stlxr` fallback.
+- `src/xenia/cpu/backend/a64/`: AArch64 JIT backend. The code cache keeps separate write and execute bases, which matches Horizon's dual RW/RX JIT mapping. LSE atomics are feature-gated with an `ldaxr`/`stlxr` fallback; the only post-ARMv8.0 instructions emitted are LSE `CAS`/`CASAL`. Its assembler is `xbyak_aarch64` (Apache-2.0, not BSD).
 - `src/xenia/cpu/backend/a64/a64_emitter.h`: per-function `guest_tlb` mode that translates guest addresses through tables instead of the membase (a fallback if Horizon cannot alias memory).
 - `src/xenia/memory.cc`, `src/xenia/base/memory_posix.cc`: guest memory as one large shared-memory object mapped as several views; physical memory mirrored at 0xA0000000, 0xC0000000, 0xE0000000.
 - `src/xenia/base/exception_handler_posix.cc`: access-violation handling used for MMIO and write-watching.
