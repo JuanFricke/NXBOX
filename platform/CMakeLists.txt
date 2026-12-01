@@ -3,6 +3,7 @@ add_library(nxbox-platform STATIC
   src/debugging_horizon.cc
   src/filesystem_horizon.cc
   src/libc_horizon.cc
+  src/mapped_memory_horizon.cc
   src/memory_horizon.cc
   src/threading_horizon.cc
 )
@@ -36,6 +37,7 @@ target_include_directories(nxbox-xbyak PUBLIC
 target_compile_options(nxbox-xbyak PRIVATE -w)
 
 add_subdirectory(probe)
+add_subdirectory(mappedtest)
 add_subdirectory(threadtest)
 add_subdirectory(jitprobe)
 if(NXBOX_LINK_EDGE)

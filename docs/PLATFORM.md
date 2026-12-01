@@ -169,14 +169,28 @@ API. Consequences for the Edge code cache:
 These are emulator numbers, not hardware numbers; #4 still needs the Switch
 measurement.
 
+## Slice 4: mapped memory
+
+`platform/src/mapped_memory_horizon.cc` implements `xe::MappedMemory::Open`
+without `mmap`: files are read into a page-aligned heap buffer, `Flush`/`Close`
+copy writes back, and `Slice` works as before. Reads are clamped to the file
+size; read-write opens extend the file when needed.
+
+This is for XEX/module-sized files, not multi-gigabyte disc images (the VFS
+streams those). `ChunkedMappedMemoryWriter` (trace writing) is not implemented.
+
+Probe (`platform/mappedtest`): 64-byte file, read-only open, slice, read-write
+modify + flush, reopen and verify the byte changed — all pass under Ryubing.
+
 ## What is still missing
 
 - **Full threading API.** Implemented for the API surface in slice 3, with the
   deviations listed above (Fiber, abandoned mutants, Pulse manual-reset,
   per-timer worker). Hardware timing/affinity work is #9.
 - **File mappings / guest memory views.** `CreateFileMappingHandle`,
-  `MapFileView`, `ReserveFileViewPages` are absent; the code cache and guest
-  memory will need them (#4, #15).
+  `MapFileView`, `ReserveFileViewPages` are still absent — these are the guest
+  aliasing path, distinct from `MappedMemory` (file contents, now implemented).
+  The code cache and guest memory need them (#4, #15).
 - **Real XexModule** and the kernel/emulator chain (M5).
 - **Executable permissions.** `Protect(RX)` is still unsupported; JIT memory
   must come from libnx `jitCreate` (#4). The standalone probe exists, but the
