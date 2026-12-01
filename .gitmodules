@@ -1,0 +1,3 @@
+[submodule "external/xenia-edge"]
+	path = external/xenia-edge
+	url = https://github.com/has207/xenia-edge.git

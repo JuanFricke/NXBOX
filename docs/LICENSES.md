@@ -4,9 +4,8 @@ Repository under audit: `has207/xenia-edge` at
 `3beb2d88a84a0b877f0a0d77e6f6c60350fdd4d2`.
 
 Edge itself is **BSD-3-Clause** (`LICENSE`, "Copyright 2026 Ben Vanik. All
-rights reserved. Released under the BSD license"). NXBOX has **no license yet**
-(see `README.md`); until one is chosen, NXBOX grants no reuse rights. That is a
-project-level decision, not something this audit can settle.
+rights reserved. Released under the BSD license"). NXBOX is **BSD-3-Clause**
+(`LICENSE`); derived Edge code keeps its original notice.
 
 Licenses below were read from each submodule's license file at the pinned commit
 where marked *verified*; *upstream* means the project's well-known license was
@@ -119,17 +118,17 @@ one, and a statement of changes if files are modified.
 
 ### Repo hygiene actions
 
-1. NXBOX needs a license decision before it accepts code. Until then, treat this
-   repo as all-rights-reserved and do not copy NXBOX files elsewhere.
-2. When the first Edge code is imported, add:
-   - `LICENSE` for NXBOX (if the owner chooses one),
-   - `third_party/README.md` recording upstream URL, pinned SHA, license, and
-     local modifications,
-   - a `NOTICE` that satisfies Apache-2.0 dependencies,
-   - a CI check that re-verifies pinned SHAs (a small script can `git ls-tree`
-     the fork and diff against `docs/LICENSES.md`).
-3. Do not vendor game data, traces, firmware, or keys. The existing
-   `README.md` scope/legal section already says this; keep it accurate.
+1. NXBOX is BSD-3-Clause (root `LICENSE`). When importing Edge code, keep the
+   original copyright notice and record the upstream SHA.
+2. Edge is vendored as the `external/xenia-edge` git submodule, pinned by the
+   superproject to the audited commit. Local changes must be carried as patches
+   (applied by the build script, see #19), not as edits inside the submodule, so
+   the pin stays meaningful.
+3. Before distributing binaries, add a `NOTICE` satisfying Apache-2.0
+   dependencies and a license bundle for the shipped libraries, and settle the
+   FFmpeg/mspack LGPL relink plan above.
+4. Keep a script or CI check that re-verifies pinned SHAs and license files
+   against this document, so the inventory cannot drift silently.
 
 ## Upstream etiquette
 

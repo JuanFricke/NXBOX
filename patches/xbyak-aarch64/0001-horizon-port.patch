@@ -1,0 +1,54 @@
+diff --git a/xbyak_aarch64/xbyak_aarch64.h b/xbyak_aarch64/xbyak_aarch64.h
+index b4f545b..1fb5d54 100644
+--- a/xbyak_aarch64/xbyak_aarch64.h
++++ b/xbyak_aarch64/xbyak_aarch64.h
+@@ -37,7 +37,7 @@
+ #include <unordered_set>
+ #include <vector>
+ 
+-#if defined(__GNUC__) || defined(__APPLE__)
++#if (defined(__GNUC__) || defined(__APPLE__)) && !defined(__SWITCH__)
+ #ifndef XBYAK_USE_MMAP_ALLOCATOR
+ #define XBYAK_USE_MMAP_ALLOCATOR
+ #endif
+@@ -46,7 +46,7 @@
+ #include <cmath>
+ #include <functional>
+ 
+-#if defined(__GNUC__)
++#if defined(__GNUC__) && !defined(__SWITCH__)
+ #include <cassert>
+ #include <stdlib.h>
+ #include <sys/mman.h>
+diff --git a/xbyak_aarch64/xbyak_aarch64_code_array.h b/xbyak_aarch64/xbyak_aarch64_code_array.h
+index 215ea94..b5903cf 100644
+--- a/xbyak_aarch64/xbyak_aarch64_code_array.h
++++ b/xbyak_aarch64/xbyak_aarch64_code_array.h
+@@ -233,7 +233,17 @@ public:
+      @return true(success), false(failure)
+   */
+   static inline bool protect(const void *addr, size_t size, int protectMode) {
+-#if defined(_WIN32)
++#if defined(__SWITCH__)
++    // Horizon: JIT pages are managed through libnx jitCreate; xbyak's default
++    // mmap allocator is disabled and Edge's allocator returns useProtect() false.
++    (void)addr;
++    (void)size;
++    (void)protectMode;
++    const int c_rw = 0;
++    const int c_rwe = 0;
++    const int c_re = 0;
++    int mode;
++#elif defined(_WIN32)
+     const DWORD c_rw = PAGE_READWRITE;
+     const DWORD c_rwe = PAGE_EXECUTE_READWRITE;
+     const DWORD c_re = PAGE_EXECUTE_READ;
+@@ -258,7 +268,7 @@ public:
+     default:
+       return false;
+     }
+-#if defined(__GNUC__) || defined(__APPLE__)
++#if (defined(__GNUC__) || defined(__APPLE__)) && !defined(__SWITCH__)
+     size_t pageSize = inner::getPageSize();
+     size_t iaddr = reinterpret_cast<size_t>(addr);
+     size_t roundAddr = iaddr & ~(pageSize - static_cast<size_t>(1));

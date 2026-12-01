@@ -20,7 +20,7 @@ The project is evidence-driven, and the first question it must answer is perform
 
 - **Target hardware:** Switch 1 family / Tegra X1. Original (Erista) units are the baseline; Mariko units (V2, Lite, OLED) are supported and are the expected best-performance target. CPU/GPU/memory overclocking via community tools is supported, and every benchmark records the clocks used.
 - **Application:** native NRO launched in full-RAM mode (title override). Applet mode only provides a few hundred MB and is not a supported configuration. A custom-NPDM build may be added later to access core 3 (see below).
-- **Emulation core:** [Xenia Edge](https://github.com/has207/xenia-edge), pinned to an exact commit. [Upstream Xenia](https://github.com/xenia-project/xenia) and [Xenia Canary](https://github.com/xenia-canary/xenia-canary) are references, not the base.
+- **Emulation core:** [Xenia Edge](https://github.com/has207/xenia-edge), pinned to an exact commit in the `external/xenia-edge` submodule. [Upstream Xenia](https://github.com/xenia-project/xenia) and [Xenia Canary](https://github.com/xenia-canary/xenia-canary) are references, not the base.
 - **CPU backend:** Xenia Edge's existing AArch64 JIT (`src/xenia/cpu/backend/a64`), ported to Horizon's JIT memory model (libnx `jit.h`). Writing a new PPC JIT is a non-goal.
 - **Graphics backend:** native [deko3d](https://github.com/devkitPro/deko3d), not Vulkan/NVK. Candidate shader path: Xenos microcode → SPIR-V (Xenia's existing translator) → GLSL (SPIRV-Cross) → [UAM](https://github.com/devkitPro/uam) → DKSH, with asynchronous compilation and persistent caches.
 - **Render targets / eDRAM:** Xenia's fast host-render-target approach. The pixel-accurate eDRAM path (fragment shader interlock / ROV style) is a non-goal for performance reasons.
@@ -60,6 +60,8 @@ There is no emulator build yet. The first milestone is the **M0 speed gate**: bu
 
 The M0 source audit is done: [docs/AUDIT_EDGE.md](docs/AUDIT_EDGE.md) (subsystems, JIT, memory, GPU, build), [docs/HORIZON_COMPAT.md](docs/HORIZON_COMPAT.md) (Horizon API matrix ordered by speed impact), and [docs/LICENSES.md](docs/LICENSES.md) (pinned dependency SHAs and licenses). Two findings shape the next steps: no libnx API appears to give an NRO general-purpose guest-memory aliasing, and no user-mode resumable fault handler exists, so the port must plan for a software TLB and fault-free MMIO unless a hardware probe in issue #15 proves otherwise.
 
+The portable core now cross-compiles for Horizon: `xenia-base`, `xenia-cpu` and the a64 backend build with devkitA64/GCC 16 as static archives (`tools/build-horizon.sh`, [docs/BUILD_HORIZON.md](docs/BUILD_HORIZON.md)). This is host-verified only; linking an NRO needs the `_horizon` platform layer (#3, #9, #15).
+
 ### Initial target tier
 
 Xbox Live Arcade, indie, and XNA titles first. Large retail 3D games are a stretch goal and must not drive early design decisions.
@@ -91,4 +93,4 @@ NXBOX does not promise commercial-game compatibility, playable performance, onli
 
 Benchmarks may use games the tester legally owns and dumped themselves. Publish results (title, title ID, version, settings, clocks, numbers), never the game files. GPU traces captured from games contain game data and must stay private. Do not distribute copyrighted game files, firmware, console keys, proprietary SDK files, or user dumps. Respect applicable law and upstream licenses.
 
-No project license has been selected yet. Until one is added, do not assume this repository grants permission to reuse its code. Third-party code must retain required notices and comply with its license (Xenia and its forks are BSD-3-Clause; check each dependency).
+NXBOX is **BSD-3-Clause**; see [LICENSE](LICENSE). Code derived from Xenia Edge keeps its original BSD-3-Clause notices. Third-party dependencies keep their own licenses and notices; the pinned inventory is in [docs/LICENSES.md](docs/LICENSES.md).

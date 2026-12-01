@@ -294,7 +294,8 @@ as the skeleton for the headless M0 harness (see new issue).
 
 1. **Build `xenia-base` for Horizon** with a CMake toolchain file and a
    `_horizon` platform branch. This is the first place the port can fail on
-   language/library features, and it is cheap to try. (new issue)
+   language/library features, and it is cheap to try. Done for `xenia-base`,
+   `xenia-cpu` and the a64 backend — see `docs/BUILD_HORIZON.md`.
 2. **JIT memory spike** (#4): `jitCreate`, RW/RX aliases, W^X transition cost,
    1 GiB feasibility, fixed-base behaviour.
 3. **Guest memory strategy** (#15): verify aliasing mechanisms; if none, enable

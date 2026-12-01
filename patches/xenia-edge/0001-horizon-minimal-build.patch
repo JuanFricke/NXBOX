@@ -1,0 +1,249 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a505f68..7fcb279 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,6 +77,7 @@ message(STATUS "Target architecture: XE_TARGET_AARCH64=${XE_TARGET_AARCH64} XE_T
+ 
+ option(XENIA_BUILD_TESTS "Build test suites" OFF)
+ option(XENIA_BUILD_MISC "Build misc subprojects (trace viewers, shader compiler, vfs-dump, demos)" OFF)
++option(XENIA_HORIZON_MINIMAL "NXBOX: build only the Horizon-portable subset (no UI/GPU/desktop deps)" OFF)
+ option(XENIA_ENABLE_LTO "Enable link-time optimization in Release (slow link)" ON)
+ option(XENIA_ENABLE_PROFILER "Enable profiler (UI is Debug-only)" OFF)
+ option(XENIA_ENABLE_ITRACE "Enable JIT per-instruction tracing to the log (slow)" OFF)
+@@ -121,6 +122,8 @@ if(WIN32)
+   set(XE_PLATFORM_NAME "Windows")
+ elseif(APPLE)
+   set(XE_PLATFORM_NAME "macOS")
++elseif(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
++  set(XE_PLATFORM_NAME "Horizon")
+ else()
+   set(XE_PLATFORM_NAME "Linux")
+ endif()
+@@ -458,8 +461,37 @@ endif()
+ # Subdirectories
+ # ==============================================================================
+ 
+-add_subdirectory(third_party)
++if(XENIA_HORIZON_MINIMAL)
++  # NXBOX: no wx/FFmpeg/SDL/Vulkan/Mesa for Horizon. Only the targets the
++  # portable core needs, with header-only third-party libs as INTERFACE
++  # targets. Platform sources come from *_horizon.cc (none yet).
++  add_subdirectory(third_party/horizon-minimal)
++  add_subdirectory(src/xenia/base)
++  if(XENIA_HORIZON_CPU)
++    add_subdirectory(src/xenia/cpu)
++    add_subdirectory(src/xenia/cpu/backend/a64)
++
++    # xex_module.cc includes emulator.h, which pulls the kernel/APU/GPU headers
++    # (and an anonymous-aggregate union GCC 16 rejects). Loader bring-up is M5.
++    get_target_property(_nxbox_cpu_srcs xenia-cpu SOURCES)
++    if(_nxbox_cpu_srcs)
++      list(FILTER _nxbox_cpu_srcs EXCLUDE REGEX "xex_module\\.cc$")
++      set_target_properties(xenia-cpu PROPERTIES SOURCES "${_nxbox_cpu_srcs}")
++    endif()
++  endif()
+ 
+-add_subdirectory(src/xenia)
++  # embedded_bundle.cc needs the zlib-ng configure step (generated header).
++  # profiling.cc pulls the desktop microprofile implementation and UI headers.
++  # threading_fiber.cc is the POSIX mmap-backed fiber implementation.
++  get_target_property(_nxbox_base_srcs xenia-base SOURCES)
++  if(_nxbox_base_srcs)
++    list(FILTER _nxbox_base_srcs EXCLUDE REGEX
++         "(embedded_bundle|profiling|threading_fiber)\\.cc$")
++    set_target_properties(xenia-base PROPERTIES SOURCES "${_nxbox_base_srcs}")
++  endif()
++else()
++  add_subdirectory(third_party)
++  add_subdirectory(src/xenia)
++endif()
+ 
+ set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT xenia-app)
+diff --git a/cmake/XeniaHelpers.cmake b/cmake/XeniaHelpers.cmake
+index e532bce..89af826 100644
+--- a/cmake/XeniaHelpers.cmake
++++ b/cmake/XeniaHelpers.cmake
+@@ -3,7 +3,7 @@
+ include(CMakeParseArguments)
+ 
+ set(XE_PLATFORM_SUFFIXES
+-  _win _linux _posix _gnulinux _x11 _gtk _android _mac _amd64 _x64 _arm64
++  _win _linux _posix _gnulinux _x11 _gtk _android _mac _horizon _amd64 _x64 _arm64
+ )
+ 
+ # xe_platform_sources(target base_path [RECURSIVE])
+@@ -75,6 +75,11 @@ function(xe_platform_sources target base_path)
+       "${base_path}/*_gtk.h"
+       "${base_path}/*_gtk.cc"
+     )
++  elseif(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
++    file(${glob_mode} _plat_sources
++      "${base_path}/*_horizon.h"
++      "${base_path}/*_horizon.cc"
++    )
+   endif()
+ 
+   list(APPEND _sources ${_plat_sources})
+diff --git a/src/xenia/base/logging.cc b/src/xenia/base/logging.cc
+index 604d41c..f9a601a 100644
+--- a/src/xenia/base/logging.cc
++++ b/src/xenia/base/logging.cc
+@@ -674,7 +674,12 @@ void ExitUnattended(int exit_code, const std::string_view reason) {
+     FlushLog();
+   }
+   fflush(stdout);
++#if XE_PLATFORM_HORIZON
++  // newlib has no std::quick_exit.
++  std::_Exit(exit_code);
++#else
+   std::quick_exit(exit_code);
++#endif
+ }
+ 
+ void FatalError(const std::string_view str) {
+@@ -690,7 +695,7 @@ void FatalError(const std::string_view str) {
+ 
+   ShutdownLogging();
+ 
+-#if XE_PLATFORM_ANDROID
++#if XE_PLATFORM_ANDROID || XE_PLATFORM_HORIZON
+   // Throw an error that can be reported to the developers via the store.
+   std::abort();
+ #else
+diff --git a/src/xenia/base/platform.h b/src/xenia/base/platform.h
+index 39de683..720d820 100644
+--- a/src/xenia/base/platform.h
++++ b/src/xenia/base/platform.h
+@@ -34,6 +34,9 @@
+ #elif defined(__ANDROID__)
+ #define XE_PLATFORM_ANDROID 1
+ #define XE_PLATFORM_LINUX 1
++#elif defined(__SWITCH__)
++// NXBOX: Horizon OS (libnx/devkitA64), not Linux.
++#define XE_PLATFORM_HORIZON 1
+ #elif defined(__gnu_linux__)
+ #define XE_PLATFORM_GNU_LINUX 1
+ #define XE_PLATFORM_LINUX 1
+@@ -199,6 +202,9 @@ inline void SpinPause() {
+   // is what Arm's own porting guidance substitutes for pause.
+ #if XE_COMPILER_MSVC
+   __isb(_ARM64_BARRIER_SY);
++#elif XE_PLATFORM_HORIZON
++  // newlib does not pull in the ACLE __isb intrinsic.
++  asm volatile("isb" ::: "memory");
+ #else
+   __isb(15);
+ #endif
+diff --git a/src/xenia/base/platform_arm64.cc b/src/xenia/base/platform_arm64.cc
+index d6cb9ee..9f60010 100644
+--- a/src/xenia/base/platform_arm64.cc
++++ b/src/xenia/base/platform_arm64.cc
+@@ -15,7 +15,9 @@
+ #include "xenia/base/platform.h"
+ #define XBYAK_NO_OP_NAMES
+ #include "third_party/xbyak_aarch64/xbyak_aarch64/xbyak_aarch64.h"
++#if !XE_PLATFORM_HORIZON
+ #include "third_party/xbyak_aarch64/xbyak_aarch64/xbyak_aarch64_util.h"
++#endif
+ DEFINE_int64(a64_extension_mask, -1LL,
+              "Allow the detection and utilization of specific instruction set "
+              "features.\n"
+@@ -38,6 +40,7 @@ XE_COLD
+ XE_NOINLINE
+ void InitFeatureFlags() {
+   uint64_t feature_flags_ = 0U;
++#if !XE_PLATFORM_HORIZON
+   {
+     Xbyak_aarch64::util::Cpu cpu_;
+ #define TEST_EMIT_FEATURE(emit, ext)                \
+@@ -48,6 +51,12 @@ void InitFeatureFlags() {
+                       Xbyak_aarch64::util::XBYAK_AARCH64_HWCAP_ATOMIC);
+ #undef TEST_EMIT_FEATURE
+   }
++#else
++  // Horizon: Cortex-A57 (Erista and Mariko) has no LSE. Leave the LSE bit off;
++  // the backend falls back to ldaxr/stlxr. A custom-NPDM build on a newer SoC
++  // would need a real feature probe.
++  feature_flags_ &= ~kA64EmitLSE;
++#endif
+ 
+   // Detect whether FPCR.FZ flushes denormal float32 inputs to zero.
+   // The ARM spec says input flushing is implementation-defined.
+diff --git a/src/xenia/cpu/backend/a64/a64_emitter.cc b/src/xenia/cpu/backend/a64/a64_emitter.cc
+index 961d63e..8f61fd5 100644
+--- a/src/xenia/cpu/backend/a64/a64_emitter.cc
++++ b/src/xenia/cpu/backend/a64/a64_emitter.cc
+@@ -936,6 +936,9 @@ bool A64Emitter::TryInlinePPCGprLrSaveRestore(const hir::Instr* instr,
+   //   stw/lwz r12, -8(r1)
+   const uint32_t first_slot_offset = (33 - first_gpr) * 8;
+   const uint32_t lr_slot_offset = (32 - first_gpr) * 8;
++  // GCC rejects offsetof() with a non-constant array index (Clang accepts it).
++  const uint32_t gpr_base_offset =
++      static_cast<uint32_t>(offsetof(ppc::PPCContext, r));
+ 
+   ldr(w14, ptr(x20, static_cast<int32_t>(offsetof(ppc::PPCContext, r[1]))));
+   if (xe::memory::allocation_granularity() > 0x1000) {
+@@ -951,7 +954,7 @@ bool A64Emitter::TryInlinePPCGprLrSaveRestore(const hir::Instr* instr,
+   if (function->IsSave()) {
+     for (unsigned guest_reg = first_gpr; guest_reg <= 31; ++guest_reg) {
+       ldr(x15, ptr(x20, static_cast<int32_t>(
+-                            offsetof(ppc::PPCContext, r[guest_reg]))));
++                            gpr_base_offset + guest_reg * sizeof(uint32_t))));
+       rev(x15, x15);
+       str(x15, ptr(x14, static_cast<uint32_t>((guest_reg - first_gpr) * 8)));
+     }
+@@ -966,7 +969,7 @@ bool A64Emitter::TryInlinePPCGprLrSaveRestore(const hir::Instr* instr,
+     ldr(x15, ptr(x14, static_cast<uint32_t>((guest_reg - first_gpr) * 8)));
+     rev(x15, x15);
+     str(x15, ptr(x20, static_cast<int32_t>(
+-                          offsetof(ppc::PPCContext, r[guest_reg]))));
++                          gpr_base_offset + guest_reg * sizeof(uint32_t))));
+   }
+ 
+   ldr(w16, ptr(x14, lr_slot_offset));
+diff --git a/third_party/horizon-minimal/CMakeLists.txt b/third_party/horizon-minimal/CMakeLists.txt
+new file mode 100644
+index 0000000..d75fa06
+--- /dev/null
++++ b/third_party/horizon-minimal/CMakeLists.txt
+@@ -0,0 +1,40 @@
++# NXBOX Horizon minimal third-party set.
++#
++# Only the libraries the portable core needs in order to compile. Most are
++# header-only and are consumed through the project-root include path
++# ("third_party/<lib>/..."), so they only need a target to satisfy
++# target_link_libraries(). Libraries that need object code are added when the
++# corresponding subsystem is ported (fmt, zlib-ng, boost_context, capstone).
++
++add_library(fmt INTERFACE)
++target_include_directories(fmt INTERFACE ${PROJECT_SOURCE_DIR}/third_party/fmt/include)
++target_compile_definitions(fmt INTERFACE FMT_HEADER_ONLY)
++
++add_library(xxhash INTERFACE)
++target_include_directories(xxhash INTERFACE ${PROJECT_SOURCE_DIR}/third_party/xxhash)
++
++add_library(zlib-ng INTERFACE)
++# No include dir: the generated zlib-ng.h needs the zlib-ng configure step, and
++# embedded_bundle.cc (its only consumer in xenia-base) is excluded for now.
++
++add_library(boost_context INTERFACE)
++target_include_directories(boost_context INTERFACE
++  ${PROJECT_SOURCE_DIR}/third_party/boost_context/context/include)
++
++add_library(mbedtls INTERFACE)
++target_include_directories(mbedtls INTERFACE
++  ${PROJECT_SOURCE_DIR}/third_party/mbedtls/include
++  ${PROJECT_SOURCE_DIR}/third_party/mbedtls-xenia)
++
++add_library(mspack INTERFACE)
++target_include_directories(mspack INTERFACE ${PROJECT_SOURCE_DIR}/third_party/mspack)
++
++add_library(capstone INTERFACE)
++target_include_directories(capstone INTERFACE ${PROJECT_SOURCE_DIR}/third_party/capstone/include)
++
++add_library(xbyak_aarch64 INTERFACE)
++target_include_directories(xbyak_aarch64 INTERFACE
++  ${PROJECT_SOURCE_DIR}/third_party/xbyak_aarch64/xbyak_aarch64)
++
++# Header-only libraries included as "third_party/<lib>/..." resolve through
++# the project root, which xe_target_defaults() already adds.

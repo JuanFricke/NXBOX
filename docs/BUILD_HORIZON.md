@@ -1,0 +1,166 @@
+# Horizon build (M0, issue #19)
+
+Status: **host-verified cross-compile only.** Nothing in this document ran on a
+Switch. It records what devkitA64 accepts today and what still blocks an NRO.
+
+## Environment
+
+| Item | Version |
+| --- | --- |
+| Host | Windows 11, standard user (no admin), portable MSYS2 under `%LOCALAPPDATA%\devkitpro` |
+| devkitA64 | r30-1 |
+| GCC (C/C++) | 16.1.0 (`aarch64-none-elf-g++`) |
+| libnx | 4.12.0-1 |
+| switch-tools | 1.13.1-1 |
+| switch-cmake | 1.5.2-1 |
+| deko3d / UAM | installed with `switch-dev` |
+| CMake | 4.5.1 (MSYS2) |
+| Ninja | 1.13.2 |
+| Python | 3.14.10 (MSYS2) |
+| Edge | `3beb2d88a84a0b877f0a0d77e6f6c60350fdd4d2` |
+
+devkitPro's Windows installer expects admin rights. The portable route used
+here: extract the MSYS2 base archive, add the devkitPro keyring and `dkp-libs` /
+`dkp-windows` repositories, then `pacman -S switch-dev`. Exact commands are in
+the install log of the session; the important part is that nothing outside the
+user profile is touched.
+
+## Toolchain
+
+`cmake/toolchains/horizon.cmake` validates `DEVKITPRO` and includes
+`$DEVKITPRO/cmake/Switch.cmake` (devkitPro's `NintendoSwitch` CMake platform).
+That platform supplies:
+
+- `aarch64-none-elf-gcc/g++`, `-march=armv8-a+crc+crypto -mtune=cortex-a57
+  -mtp=soft -ftls-model=local-exec`, `-fPIE`, libnx include/lib dirs,
+  `-lnx -lm`, `switch.specs`;
+- `nx_create_nro()`, `nx_create_exefs()`, `nx_add_shader_program()`.
+
+No custom platform file is needed. Cortex-A57 is ARMv8.0; the platform's
+`+crc+crypto` is safe, LSE is not, and the JIT keeps LSE runtime-gated (now
+forced off on Horizon).
+
+### Toolchain probe
+
+A 20-line libnx program built with the same toolchain file produces
+`nxhello.nro` (161,989 bytes). Commands:
+
+```
+export DEVKITPRO=/opt/devkitpro
+cmake -S . -B build -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
+cmake --build build
+```
+
+This validates compiler, assembler, libnx, `elf2nro`, nacp and icon generation.
+
+## Edge minimal build
+
+```
+git submodule update --init            # Edge at the pinned commit
+tools/build-horizon.sh                 # Release by default
+```
+
+The script initializes the 13 third-party submodules the minimal build needs,
+applies two patches, configures with `XENIA_HORIZON_MINIMAL=ON` and
+`XENIA_HORIZON_CPU=ON`, and builds:
+
+- `xenia-base`
+- `xenia-cpu`
+- `xenia-cpu-backend-a64`
+
+Result (Debug configuration, current GCC 16.1.0):
+
+| Archive | Size |
+| --- | --- |
+| `libxenia-base.a` | 56,403,436 B |
+| `libxenia-cpu.a` | 157,277,316 B |
+| `libxenia-cpu-backend-a64.a` | 87,243,028 B |
+
+Debug archive sizes are dominated by `-g`; they are not a memory footprint.
+
+## Patches
+
+Two patch files are kept in `patches/`; the script applies them idempotently
+and handles LF/CRLF worktrees.
+
+### `patches/xenia-edge/0001-horizon-minimal-build.patch`
+
+| Change | Why |
+| --- | --- |
+| `XENIA_HORIZON_MINIMAL` option; skip the monolithic `third_party` and `src/xenia` | wxWidgets/SDL/FFmpeg/Vulkan/Mesa cannot build for Horizon and are not needed by the core |
+| `third_party/horizon-minimal/CMakeLists.txt` | INTERFACE targets for fmt (header-only), xxhash, boost_context, mbedtls, mspack, capstone, xbyak_aarch64, zlib-ng |
+| Exclude `embedded_bundle.cc`, `profiling.cc`, `threading_fiber.cc`, `xex_module.cc` | see the failure table |
+| `XE_PLATFORM_HORIZON` for `__SWITCH__` | Edge's `platform.h` rejected the target OS |
+| `isb` via inline asm on Horizon | newlib does not expose the ACLE `__isb` intrinsic |
+| `std::_Exit` instead of `std::quick_exit` | newlib has no `quick_exit` |
+| Skip xbyak CPU feature probe on Horizon; keep the FPCR.FZ probe | xbyak's util header rejects unknown OSes; A57 has no LSE, so force it off |
+| `offsetof(PPCContext, r[guest_reg])` → base offset + index | GCC rejects a non-constant array index in `offsetof`; Clang accepted it |
+| `_horizon` platform suffix + NintendoSwitch branch in `xe_platform_sources` | clean insertion point for future `*_horizon.cc` files |
+
+### `patches/xbyak-aarch64/0001-horizon-port.patch`
+
+| Change | Why |
+| --- | --- |
+| Do not enable/use the mmap allocator on `__SWITCH__`; do not include `<sys/mman.h>` | newlib has no mmap; Edge supplies its own `XbyakA64Allocator` and `useProtect()` is false |
+| `protect()` early-out on `__SWITCH__` | `PROT_*` constants are unavailable; JIT permissions are owned by libnx `jitCreate` |
+
+## Failure table (what broke and why)
+
+| # | Failure | Kind | Resolution | Status |
+| --- | --- | --- | --- | --- |
+| 1 | `third_party/SPIRV-Tools` and `glslang` missing at configure | monolithic third-party tree | minimal third-party path | patched |
+| 2 | `platform.h: #error Unsupported target OS` | OS detection | `XE_PLATFORM_HORIZON` for `__SWITCH__` | patched |
+| 3 | `__isb` not declared | newlib/ACLE | inline `isb` on Horizon | patched |
+| 4 | `std::quick_exit` not a member | newlib | `std::_Exit` on Horizon | patched |
+| 5 | microprofile `MP_TICK` / `MP_BREAK` / `MP_STRCASECMP` undefined | vendored profiler has no Horizon branch | exclude `profiling.cc` (profiler is OFF anyway) | excluded |
+| 6 | `threading_fiber.cc: sys/mman.h` | POSIX fiber implementation | exclude; fibers are a platform-service port (#9) | excluded |
+| 7 | `embedded_bundle.cc: zlib-ng.h` | generated header needs zlib-ng's configure | exclude; asset embedding not needed for the core | excluded |
+| 8 | xbyak_aarch64 `sys/mman.h`, `mprotect`, `PROT_*` | assembler's optional mmap allocator | Horizon guards (patch) | patched |
+| 9 | xbyak `xbyak_aarch64_util.h: #error "Unsupported OS"` | CPU feature probe | skip probe on Horizon; LSE off | patched |
+| 10 | `offsetof(PPCContext, r[guest_reg])` not constant | GCC vs Clang extension | arithmetic offset | patched |
+| 11 | `kernel_state.h`: `be<uint16_t>` member in anonymous aggregate | GCC 16 rejects non-trivial members | `xex_module.cc` excluded; kernel bring-up is M5 | open (M5) |
+| 12 | `xex_module.cc` includes `emulator.h` → kernel/APU/GPU headers | layering | excluded with #11 | open (M5) |
+
+## What this proves / does not prove
+
+Proven:
+
+- Edge's portable base (logging, filesystem abstraction, cvars, strings,
+  threading interfaces, memory bookkeeping) and the PPC CPU core + a64 backend
+  are accepted by GCC 16 for `aarch64-none-elf` with libnx headers.
+- No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
+  compiled out at runtime on Horizon.
+
+Not proven:
+
+- **Linking an NRO.** The archives have intentionally unresolved externals
+  (`xe::memory::*`, `xe::threading::*`, `xe::Fiber`, `fmt` object code, mbedtls,
+  capstone, xbyak's util). A `_horizon.cc` platform layer is required first
+  (#3, #9, #15).
+- PPC test execution (#5) and JIT code placement (#4).
+- Release timings. Debug was used for the failure survey; the script defaults
+  to Release.
+
+## Next steps
+
+1. Add `xenia-base` object-code dependencies for linking: build `fmt` as a
+   static library instead of `FMT_HEADER_ONLY`, xbyak util (Horizon stub),
+   mbedtls, mspack, capstone, zlib-ng (configure step).
+2. Write the first `_horizon.cc` files: `memory_horizon.cc` (heap + libnx JIT),
+   `threading_horizon.cc` (libnx threads), `clock_horizon.cc`
+   (`svcGetSystemTick`), `filesystem_horizon.cc` (devoptab), `logging_horizon.cc`.
+3. `main.cc` + `nx_create_nro()` for issue #3.
+4. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
+   stable, to catch GCC/devkitPro drift.
+
+## Reproduction notes
+
+- The build script requires `DEVKITPRO` to point at a devkitPro install with
+  `switch-cmake`.
+- On Windows/MSYS2, run it from an MSYS2 shell with the devkitPro repository
+  configured; `pacman -Q devkitA64 libnx switch-cmake` should report the
+  versions above.
+- The nested xbyak_aarch64 patch is applied inside
+  `external/xenia-edge/third_party/xbyak_aarch64`; `git status` in the
+  superproject will show the submodule as dirty while patches are applied.
