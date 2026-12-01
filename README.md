@@ -62,6 +62,8 @@ The M0 source audit is done: [docs/AUDIT_EDGE.md](docs/AUDIT_EDGE.md) (subsystem
 
 The portable core now cross-compiles for Horizon: `xenia-base`, `xenia-cpu` and the a64 backend build with devkitA64/GCC 16 as static archives (`tools/build-horizon.sh`, [docs/BUILD_HORIZON.md](docs/BUILD_HORIZON.md)). This is host-verified only; linking an NRO needs the `_horizon` platform layer (#3, #9, #15).
 
+A native M1 shell NRO also builds ([docs/SHELL.md](docs/SHELL.md)): it detects full-RAM vs applet mode, logs the Erista/Mariko model, firmware and CPU/GPU/memory clocks, polls HID, and writes to `sdmc:/nxbox/nxbox.log`. Build-verified; it has not run on hardware yet.
+
 ### Initial target tier
 
 Xbox Live Arcade, indie, and XNA titles first. Large retail 3D games are a stretch goal and must not drive early design decisions.
