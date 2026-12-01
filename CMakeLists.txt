@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(nxbox C CXX)
 
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+  message(FATAL_ERROR
+    "This project builds Horizon NROs. Configure with:\n"
+    "  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/horizon.cmake")
+endif()
+
 # Horizon-only project. Configure with:
 #   cmake -S . -B build/shell -G Ninja \
 #     -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/horizon.cmake

@@ -17,11 +17,8 @@ uint64_t NowMs() { return svcGetSystemTick() / 19200; }
 }  // namespace
 
 void LogOpen() {
-  if (R_FAILED(fsdevMountSdmc())) {
-    // Already mounted or no SD card; console logging still works.
-    g_file = nullptr;
-    return;
-  }
+  // hbloader normally mounts sdmc: already; a failure can simply mean that.
+  fsdevMountSdmc();
   mkdir("sdmc:/nxbox", 0777);
   g_file = fopen("sdmc:/nxbox/nxbox.log", "a");
 }
