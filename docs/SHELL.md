@@ -1,8 +1,8 @@
 # NXBOX shell (M1, issue #3)
 
-Status: **build-verified only.** The NRO compiles and links, but it has not run
-on a Switch yet (no hardware available during this work). The hardware checklist
-at the end is what #3 still needs.
+Status: **build-verified and emulator-tested** (Ryubing, headless and
+interactive). It has not run on a Switch yet (no hardware available during this
+work). The hardware checklist at the end is what #3 still needs.
 
 ## What it does
 
@@ -155,3 +155,23 @@ What this proves and what it does not:
 
 Keys and firmware stay on the tester's machine; nothing is committed. The shell
 needs no game files.
+
+### Interactive run
+
+The same build was also launched in the Ryubing GUI. The log appended a second
+session (`sdmc:/nxbox/nxbox.log` already contained the headless run), then:
+
+```
+6978 NXBOX shell 0.1.0
+...
+7002 Applet type: 0 (full-RAM application)
+7005 Firmware: 23.5.0 (23.5.0)
+...
+7090 Ready. Press + to exit.
+41707 buttons down 0x400, held 0x400     # HidNpadButton_Plus
+41708 Shutting down cleanly.
+```
+
+That closes the lifecycle checks an emulator can cover: HID edge detection, clean
+`+` exit, and append-across-launches. A 50-line plain `fopen`/`fflush` probe
+(`logtest.txt`) was run alongside to separate FS issues from shell issues.
