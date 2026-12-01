@@ -99,8 +99,9 @@ memory. Until measured, assume C for everything.
    what are the permission/alias semantics?
 3. What does a user-mode fault cost, and is any fault resumable? (Expected:
    no; the port must work without faults.)
-4. Measure the option C lookup cost: a tight guest load/store loop through a
-   page table versus the direct `membase` path, at stock and overclocked CPU
+4. Measure the option C lookup cost: `nxbox-pagetabletest` compares a direct
+   `membase + guest` loop with a `table[guest >> 12] + offset` loop over the
+   same addresses. Record the ns/access and ratio at stock and overclocked CPU
    clocks. This is the number that decides whether M2/M5 is viable.
 
 ## Implementation order
