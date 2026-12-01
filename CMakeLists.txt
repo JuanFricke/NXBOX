@@ -12,7 +12,9 @@ endif()
 #     -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/horizon.cmake
 #
 # The emulator core is built separately from external/xenia-edge by
-# tools/build-horizon.sh until the _horizon platform layer exists.
+# tools/build-horizon.sh. Link probes against those archives are opt-in so a
+# plain shell build does not require the Edge build tree.
+option(NXBOX_LINK_EDGE "Build probes that link the Edge archives" OFF)
 
 add_subdirectory(shell)
 add_subdirectory(platform)

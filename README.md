@@ -64,7 +64,7 @@ The portable core now cross-compiles for Horizon: `xenia-base`, `xenia-cpu` and 
 
 A native M1 shell NRO also builds ([docs/SHELL.md](docs/SHELL.md)): it detects full-RAM vs applet mode, logs the Erista/Mariko model, firmware and CPU/GPU/memory clocks, polls HID, and writes to `sdmc:/nxbox/nxbox.log`. It is build-verified and emulator-smoke-tested under Ryubing with real firmware; it has not run on hardware yet.
 
-The Horizon platform layer has started ([docs/PLATFORM.md](docs/PLATFORM.md)): `platform/` provides `xe::Clock` and `xe::memory` for Horizon — heap allocation and count ticks work, fixed-address reservation and permission changes fail honestly until the guest-memory strategy (#15) is chosen. A probe NRO runs in Ryubing.
+The Horizon platform layer has started ([docs/PLATFORM.md](docs/PLATFORM.md)): `platform/` provides `xe::Clock`, heap `xe::memory`, debugging/file wrappers and minimal threading for Horizon. `libxenia-base.a` links and runs in an NRO, and the whole `xenia-cpu` + a64 archives link against the platform layer (the M5 loader is stubbed in the link probe only). Fixed-address reservation and permission changes still fail honestly until the guest-memory strategy (#15) is chosen.
 
 ### Initial target tier
 

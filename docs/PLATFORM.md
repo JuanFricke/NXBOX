@@ -69,6 +69,49 @@ is not a hardware number. On hardware the delta should track 10 ms closely.
 
 This is **emulator-tested only**; no physical-Switch run yet.
 
+## Slice 2: linking xenia-base and the CPU
+
+```
+NXBOX_LINK_EDGE=ON cmake -S . -B build/platform -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/horizon.cmake
+cmake --build build/platform --target nxbox-linktest_nro nxbox-cpu-scan
+```
+
+Additional pieces needed to satisfy the archives:
+
+| Piece | Why |
+| --- | --- |
+| `nxbox-core` (`src/xenia/memory.cc`) | guest `Memory`/`BaseHeap`/`PhysicalHeap` live in the loose `xenia-core` files, not in `xenia-base`; also defines the MMIO cvars |
+| `nxbox-xbyak` (`xbyak_aarch64_impl.cpp`) | the minimal third-party path had stubbed the assembler as INTERFACE; the a64 backend needs its object code |
+| `debugging_horizon.cc` | `Break`/`DebugPrint` via `svcBreak`/`svcOutputDebugString` |
+| `filesystem_horizon.cc` | `path_to_utf8`, `to_path`, `OpenFile` over newlib/devoptab |
+| `threading_horizon.cc` (minimal) | `Sleep`, `NanoSleep`, `MaybeYield`, `current_thread_system_id`, `SyncMemory` |
+| `libc_horizon.cc` | `sysconf` shim (`_SC_PAGESIZE`, `_SC_NPROCESSORS_ONLN`); devkitA64's newlib declares it but does not link it |
+
+Results:
+
+- `nxbox-linktest` links `libxenia-base.a` and runs under Ryubing:
+  `page_size=4096`, `guest tick frequency=19200000`, guest ticks advance.
+- `nxbox-cpu-scan` links the whole `xenia-cpu` + `xenia-cpu-backend-a64`
+  archives (`--whole-archive`). Undefined symbols went **398 → 3 → 0**; the last
+  three were `XexModule`, satisfied in the probe by
+  `platform/linktest/xex_stub.cc`.
+- The stub is explicitly **link-probe only**. The real loader is M5 (#11):
+  `xex_module.cc` includes `emulator.h` and hits the GCC 16 anonymous-union
+  issue in `kernel_state.h`, so it is excluded from the Horizon build.
+
+## What is still missing
+
+- **Full threading API.** Only the CPU-referenced subset exists. `Event`,
+  `Semaphore`, `Mutant`, `Timer`, `Thread`, TLS, `WaitMultiple`, `Fiber` are
+  not implemented; the kernel, GPU and audio layers will need them (#9).
+- **File mappings / guest memory views.** `CreateFileMappingHandle`,
+  `MapFileView`, `ReserveFileViewPages` are absent; the code cache and guest
+  memory will need them (#4, #15).
+- **Real XexModule** and the kernel/emulator chain (M5).
+- **Executable permissions.** No `Protect(RX)`; JIT memory must come from
+  libnx `jitCreate` (#4).
+
 ## Findings
 
 - **`posix_memalign` is declared but not provided** by the devkitA64 newlib
@@ -86,11 +129,11 @@ This is **emulator-tested only**; no physical-Switch run yet.
 
 ## Next slices
 
-1. `threading_horizon.cc` — libnx threads, events, mutexes, TLS; #9 owns the
-   scheduling questions.
+1. Full `threading_horizon.cc` — libnx threads, events, mutexes, TLS,
+   `WaitMultiple`; #9 owns the scheduling questions.
 2. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
-   between aliasing candidates and a software TLB. The honest slice-1 answer is
+   between aliasing candidates and a software TLB. The honest current answer is
    "one view, no aliasing".
-3. Link `libxenia-base.a` into an NRO with `libnxbox-platform.a` and resolve the
-   remaining host-layer symbols; that produces the real missing-function list
-   for the next slice.
+3. The real `XexModule`/kernel chain (M5), including the GCC 16 union fix.
+4. Link `libxenia-cpu.a` + `libxenia-cpu-backend-a64.a` into a runnable NRO that
+   creates a Processor (the scan proves symbol resolution, not runtime).
