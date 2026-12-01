@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Four patch files are kept in `patches/`; the script applies them idempotently
+Five patch files are kept in `patches/`; the script applies them idempotently
 and handles LF/CRLF worktrees.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
@@ -121,6 +121,12 @@ and handles LF/CRLF worktrees.
 | `A64Backend` keeps a separate trampoline execute base and JIT handle | `CreateGuestTrampoline` writes through RW, flushes both ranges, and stores the RX address in the indirection table |
 | Horizon skips the fixed-address trampoline scan | The scan only exists to get fast indirection below 4 GiB; Horizon always uses encoded indirection |
 
+### `patches/xenia-edge/0004-gcc16-kernel-version.patch`
+
+| Change | Why |
+| --- | --- |
+| Replace `KernelVersion`'s anonymous union with four `be<uint16_t>` fields | GCC 16 rejects non-trivial `be<>` members in an anonymous aggregate. The guest layout is unchanged (8 bytes). This unblocks compiling `xex_module.cc`; the source is still excluded from the archive until the kernel/Emulator symbols exist. |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -135,8 +141,8 @@ and handles LF/CRLF worktrees.
 | 8 | xbyak_aarch64 `sys/mman.h`, `mprotect`, `PROT_*` | assembler's optional mmap allocator | Horizon guards (patch) | patched |
 | 9 | xbyak `xbyak_aarch64_util.h: #error "Unsupported OS"` | CPU feature probe | skip probe on Horizon; LSE off | patched |
 | 10 | `offsetof(PPCContext, r[guest_reg])` not constant | GCC vs Clang extension | arithmetic offset | patched |
-| 11 | `kernel_state.h`: `be<uint16_t>` member in anonymous aggregate | GCC 16 rejects non-trivial members | `xex_module.cc` excluded; kernel bring-up is M5 | open (M5) |
-| 12 | `xex_module.cc` includes `emulator.h` → kernel/APU/GPU headers | layering | excluded with #11 | open (M5) |
+| 11 | `kernel_state.h`: `be<uint16_t>` member in anonymous aggregate | GCC 16 rejects non-trivial members | four `be<uint16_t>` fields, same 8-byte guest layout (patch 0004) | fixed |
+| 12 | `xex_module.cc` includes `emulator.h` → kernel/APU/GPU headers | layering | source now compiles for Horizon; still excluded from the archive until the kernel/Emulator symbols exist (M5) | open (M5) |
 
 ## What this proves / does not prove
 

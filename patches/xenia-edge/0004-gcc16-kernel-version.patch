@@ -1,0 +1,37 @@
+diff --git a/src/xenia/kernel/kernel_state.h b/src/xenia/kernel/kernel_state.h
+index 41e01c6..699d8a5 100644
+--- a/src/xenia/kernel/kernel_state.h
++++ b/src/xenia/kernel/kernel_state.h
+@@ -155,16 +155,13 @@ struct DPCImpersonationScope {
+ };
+ 
+ struct KernelVersion {
+-  union {
+-    xe::be<uint64_t> value;
+-
+-    struct {
+-      xe::be<uint16_t> major;
+-      xe::be<uint16_t> minor;
+-      xe::be<uint16_t> build;
+-      xe::be<uint16_t> qfe;
+-    };
+-  };
++  // GCC 16 rejects an anonymous struct with non-trivial be<> members inside a
++  // union. The four fields are already contiguous and big-endian, so the
++  // union's 64-bit view was only a convenience; the guest layout is identical.
++  xe::be<uint16_t> major;
++  xe::be<uint16_t> minor;
++  xe::be<uint16_t> build;
++  xe::be<uint16_t> qfe;
+ 
+   KernelVersion(uint16_t build_ver = kBaseKernelBuildVersion) {
+     major = 2;
+@@ -173,6 +170,8 @@ struct KernelVersion {
+     qfe = 0;
+   }
+ };
++static_assert(sizeof(KernelVersion) == sizeof(uint64_t),
++              "KernelVersion must stay 8 bytes for the guest copy");
+ 
+ class KernelState {
+  public:

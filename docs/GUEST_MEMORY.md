@@ -1,0 +1,119 @@
+# Guest memory strategy on Horizon (#15)
+
+Status: **analysis and proposed design; no implementation yet.** The final
+choice needs the hardware measurements listed at the end. This note records why
+the obvious options do not work and what a viable backend must change.
+
+## Requirements
+
+- 4 GiB guest virtual space, 32-bit addresses, wrapping at 2^32.
+- 512 MiB physical memory visible through three mirrors:
+  0xA0000000, 0xC0000000 and 0xE0000000, plus the raw 0x100000000 view.
+- Virtual heaps at 0x00000000/0x40000000 (1 GiB + ~1 GiB), XEX heaps at
+  0x80000000/0x90000000, GPU writeback at 0x7F000000.
+- Page protections per guest page (4 KiB granularity), MMIO ranges, and write
+  watching for texture invalidation.
+- Fast guest loads/stores: memory access is the hottest path in the JIT.
+
+## What Edge assumes today
+
+Both of Edge's access modes assume one contiguous host mapping of the guest
+address space:
+
+1. **Fastmem.** `Memory::Initialize` creates a 4.5 GiB file mapping
+   (`0x120000000` plus slack), finds a power-of-two host base, and maps views at
+   `mapping_base + guest_address`. The JIT keeps that base in `x21` and emits
+   `membase + guest_address` for direct accesses. `TranslateVirtual` does the
+   same for C++ code.
+2. **Guest TLB.** When host pages are coarser than 4 KiB, `guest_tlb` tables
+   store a per-4 KiB-page `host_address - guest_address` delta so sub-page
+   protections and aliases work. But the mapping is still contiguous: the
+   cross-page slow path in `a64_seq_util.h` computes `membase + next_page` to
+   finish an access that spans two pages, and `TranslateVirtual` still uses
+   `virtual_membase_ + guest_address`.
+
+So flipping `guest_tlbs_active` does **not** remove the 4.5 GiB contiguous
+mapping requirement. It only changes how permissions and aliases are tracked
+inside that mapping.
+
+## Why Horizon cannot use it
+
+- `Memory::Initialize` needs a 4.5 GiB sparse reservation. Horizon EL0 has no
+  `PROT_NONE`-style reserve without commit, no `mmap`, and no overcommit; every
+  page in a heap allocation is committed. The code cache already uses ~1.5 GiB
+  (1 GiB code + 512 MiB indirection table), so 4.5 GiB is not available.
+- `MapFileView`/`ReserveFileViewPages` return honest failures, and #15 has not
+  shown any aliasing SVC usable by an NRO.
+- The physical mirrors need the same bytes at three addresses. A page table can
+  express that without host aliasing; a single `membase` cannot.
+
+## Options
+
+### A. Reserve the 4.5 GiB window and map pages on demand
+
+Rejected. Horizon has no sparse reservation; committing 4.5 GiB exceeds the
+~3.2 GiB full-RAM budget before guest RAM, textures, or the code cache.
+
+### B. Use Edge's `guest_tlb` unchanged
+
+Rejected. It still needs the contiguous `membase`, and its cross-page fallback
+would read the wrong host page outside the mapped window.
+
+### C. A Horizon page table with no contiguous guest mapping (recommended)
+
+Replace `membase + guest` with a page-table lookup for every guest access:
+
+- One table of 1M entries for the guest 4 KiB pages. An entry holds the host
+  base of the page (or a tagged pointer to an MMIO/unbacked handler). The
+  physical mirrors share entries pointing at the same 512 MiB pool.
+- The JIT emits `entry = table[address >> 12]; host = entry + (address & 0xFFF)`
+  instead of `host = membase + address`. This is one extra dependent load per
+  access; the cost must be measured on A57.
+- A cross-page access must be split into two accesses (or resolved through a
+  slow-path helper that knows both pages). The current tail that uses `membase`
+  cannot stay.
+- `Memory::TranslateVirtual`, heap allocation, protection changes and MMIO
+  registration update the table. No faults are involved; an unbacked entry
+  returns a null/tagged value and the access goes to an explicit slow path.
+- Write watching is a per-entry flag or a separate watched-page table checked
+  by the JIT only for stores, or handled by a post-store hash where cheap.
+
+The 4.5 GiB address space is only a range of guest addresses; no host window is
+reserved. The 512 MiB physical pool and the virtual heap blocks are ordinary
+heap allocations, and the table maps the pages the guest actually backs.
+
+### D. Hybrid
+
+If #15 proves that one 512 MiB block can be mapped at 0xA0000000/0xC0000000/
+0xE0000000 with a usable SVC, the three physical mirrors can share one host
+block. That does not remove the need for option C for the virtual heaps and for
+addresses outside the mirrored window; it only saves table entries for physical
+memory. Until measured, assume C for everything.
+
+## What #15 must measure on hardware
+
+1. Can `shmemCreate` + `svcMapSharedMemory`, or
+   `tmemCreateFromMemory` + `svcMapTransferMemory`, map the same bytes at two
+   addresses in the same process? Can the second address be chosen?
+2. Does a fixed-address mapping at 0xA0000000/0xC0000000/0xE0000000 work, and
+   what are the permission/alias semantics?
+3. What does a user-mode fault cost, and is any fault resumable? (Expected:
+   no; the port must work without faults.)
+4. Measure the option C lookup cost: a tight guest load/store loop through a
+   page table versus the direct `membase` path, at stock and overclocked CPU
+   clocks. This is the number that decides whether M2/M5 is viable.
+
+## Implementation order
+
+1. Add a Horizon memory backend with a 512 MiB physical pool and a 4 KiB table;
+   start with the PPC test runner's small footprint (64 MiB) as the first
+   target.
+2. Patch the A64 emitter's direct-access and cross-page paths to use the table,
+   and `TranslateVirtual` to match. Force this mode on Horizon instead of
+   `guest_tlbs_active`.
+3. Probe: back pages at 0x80000000 and the three physical mirrors, write through
+   one mirror and read through another, then measure the lookup loop.
+4. Run the PPC test suite under Ryubing, then on hardware (#5).
+
+Until step 1 exists, `Memory::Initialize` still fails on Horizon and the loader
+(M5) cannot start.

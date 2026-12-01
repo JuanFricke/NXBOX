@@ -320,7 +320,9 @@ PPC test harness. The addresses are libnx-chosen and differ per run.
 - **Guest memory backend / Processor.** `A64Backend` can be constructed and
   creates trampolines, but `Initialize(Processor*)` still needs a `Memory`
   implementation. Edge's `Memory::Initialize` reserves a 4.5 GiB file mapping,
-  which Horizon cannot represent; the software-TLB backend is the next slice.
+  which Horizon cannot represent, and its `guest_tlb` mode still assumes a
+  contiguous host mapping. See [GUEST_MEMORY.md](GUEST_MEMORY.md) for the
+  non-contiguous page-table design and the #15 measurements it needs.
 - **Fault handling.** `ExceptionHandler::Install`/`Uninstall` are no-ops and a
   fault terminates the process. There is no resumable user fault handler, so
   MMIO and write-watching must not depend on faults (#15).
@@ -355,10 +357,12 @@ PPC test harness. The addresses are libnx-chosen and differ per run.
 
 ## Next slices
 
-1. Guest memory backend in software-TLB mode: a physical backing pool, 4 KiB
-   guest→host entries including the 0xA/0xC/0xE mirrors, and forcing the A64
-   backend's `guest_tlb_` path. This unblocks the PPC test suite and M5.
+1. Guest memory backend: replace the contiguous `membase` model with the
+   non-contiguous page table described in [GUEST_MEMORY.md](GUEST_MEMORY.md).
+   Start with the PPC test runner's 64 MiB footprint, then 512 MiB.
 2. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
    between aliasing candidates and a software TLB. The honest current answer is
    "one view, no aliasing".
-3. The real `XexModule`/kernel chain (M5), including the GCC 16 union fix.
+3. The real `XexModule`/kernel chain (M5). `kernel_state.h`'s GCC 16 union
+   issue is fixed (patch 0004) and `xex_module.cc` compiles for Horizon; it is
+   still excluded from the archive until the kernel/Emulator symbols exist.
