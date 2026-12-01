@@ -87,3 +87,31 @@ values if the clock service reports them.
 - The shell does not load the emulator core; linking Edge's archives needs the
   `_horizon` platform layer (#9, #15, #19).
 - The console font path and SD mount assume libnx defaults; no custom theme.
+
+## Emulator smoke test (optional, not acceptance evidence)
+
+With no console available, **Ryubing** (the maintained Ryujinx fork, MIT,
+`ryujinx.app`) can load the NRO through *File > Open App*. It is the better
+choice for this shell because it is accuracy-oriented and its source is
+inspectable; **Eden** (yuzu lineage) is more actively developed but
+game-focused, so try it only if Ryubing will not launch the NRO.
+
+Reading Ryubing's service sources (2026-12) shows what the shell's probes
+actually return there:
+
+| Probe | Ryubing behavior |
+| --- | --- |
+| `setsysGetProductModel` | not implemented in `set:sys`; logs "unavailable" |
+| `setsysGetFirmwareVersion` | implemented; real installed firmware string |
+| `splGetConfig(HardwareType)` | always `Icosa` (Erista, 0) regardless of host |
+| `clkrstGetClockRate` | call succeeds but returns the stub `0 Hz` |
+| `svcGetInfo` memory | emulator values, not hardware |
+| applet type | depends on how the NRO is loaded; the refusal path may trigger |
+| `sdmc:/nxbox` | maps to the emulator's SD card folder |
+
+So an emulator run validates boot, logging, SD writes, HID and clean exit — but
+**not** model or clocks. It must never be recorded as Horizon or hardware
+evidence. It needs `prod.keys` and firmware dumped from your own console; the
+shell needs no game files. If the emulator reports a non-`Application` applet
+type, the shell intentionally exits after 5 seconds; that is the refusal path
+working, not a crash.
