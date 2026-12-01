@@ -69,15 +69,17 @@ applies two patches, configures with `XENIA_HORIZON_MINIMAL=ON` and
 - `xenia-cpu`
 - `xenia-cpu-backend-a64`
 
-Result (Debug configuration, current GCC 16.1.0):
+Result (current GCC 16.1.0):
 
-| Archive | Size |
-| --- | --- |
-| `libxenia-base.a` | 56,403,436 B |
-| `libxenia-cpu.a` | 157,277,316 B |
-| `libxenia-cpu-backend-a64.a` | 87,243,028 B |
+| Archive | Debug | Release |
+| --- | --- | --- |
+| `libxenia-base.a` | 56,403,436 B | 81,590,668 B |
+| `libxenia-cpu.a` | 157,277,316 B | 231,662,446 B |
+| `libxenia-cpu-backend-a64.a` | 87,243,028 B | 156,301,744 B |
 
-Debug archive sizes are dominated by `-g`; they are not a memory footprint.
+Both configurations build. These are static archives containing `-g` debug info
+(Edge keeps `-g` in Release), so they are not a memory footprint and not a
+shipped binary size.
 
 ## Patches
 
@@ -139,8 +141,9 @@ Not proven:
   capstone, xbyak's util). A `_horizon.cc` platform layer is required first
   (#3, #9, #15).
 - PPC test execution (#5) and JIT code placement (#4).
-- Release timings. Debug was used for the failure survey; the script defaults
-  to Release.
+- Release timings. Both configurations compile, but no runtime numbers exist.
+- Archive size hygiene. `-g` is kept in Release; whether the final NRO can be
+  stripped enough to fit next to a 512 MiB guest is unmeasured.
 
 ## Next steps
 
@@ -155,6 +158,10 @@ Not proven:
    stable, to catch GCC/devkitPro drift.
 
 ## Reproduction notes
+
+Verified from a fresh clone: `git clone` + `git submodule update --init
+--depth 1` + `tools/build-horizon.sh` (Debug) produces the same three archives,
+confirming the committed patch set is complete and the CRLF fallback works.
 
 - The build script requires `DEVKITPRO` to point at a devkitPro install with
   `switch-cmake`.
