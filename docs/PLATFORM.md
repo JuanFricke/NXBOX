@@ -12,13 +12,16 @@ stays untouched, NXBOX code stays in NXBOX.
 platform/
   src/a64_code_cache_horizon.cc  Edge A64CodeCache on libnx jitCreate
   src/a64_code_cache_horizon.h   NXBOX accessors used by the probe
+  src/capstone_horizon.cc stub for debug disassembly
   src/clock_horizon.cc    xe::Clock platform ticks/wall clock
   src/debugging_horizon.cc xe::debugging + console/message-box stubs
+  src/exception_handler_horizon.cc no-op fault registration
   src/fiber_horizon.cc    xe::threading::Fiber over a context switch
   src/fiber_switch_arm64.S AAPCS64 callee-saved context switch
-  src/memory_horizon.cc   xe::memory heap allocation/protection/views
+  src/memory_horizon.cc   xe::memory heap allocation/protection/views/JIT
   probe/main.cpp          NRO that exercises the slice and writes a log
   codecachetest/main.cpp  NRO that places and patches code in the cache
+  backendtest/main.cpp    NRO that constructs A64Backend and trampolines
 ```
 
 Build:
@@ -263,6 +266,48 @@ Memory cost: 1 GiB code buffer + 512 MiB indirection table (~1.5 GiB) before
 guest RAM. This fits the emulator's 3.2 GiB full-RAM profile; the hardware
 measurement should record the real free-heap margin.
 
+## Slice 6: A64 backend trampolines and exception stubs
+
+`A64Backend` previously allocated its guest trampolines as one RWX heap block,
+which Horizon cannot provide, and the constructor asserted. The backend now
+uses a second libnx JIT buffer (`xe::memory::CreateJitBuffer`, implemented in
+`memory_horizon.cc`):
+
+- 32,768 slots × 68 bytes (~2.1 MiB), separate RW and RX aliases.
+- `CreateGuestTrampoline` writes through the RW alias, cleans that range,
+  invalidates the RX range, and stores the RX address in the indirection table
+  (an external tagged entry, because the trampolines are outside the code
+  cache).
+- `A64Backend` keeps both bases under `XE_PLATFORM_HORIZON`; other platforms
+  still use one RWX allocation and the two members collapse to one.
+- `ExceptionHandler::Install`/`Uninstall` are honest no-ops: libnx has no
+  resumable user fault handler, so a fault terminates the process. This keeps
+  the backend's registration balanced without pretending MMIO faults work.
+- Capstone is stubbed (`platform/src/capstone_horizon.cc`): the assembler
+  constructs and JIT machine-code dumps are empty. Build the real capstone
+  before relying on disassembly for debugging.
+
+Probe (`platform/backendtest`): construct `A64Backend`, initialize the code
+cache, create two trampolines, resolve their indirection slots, and verify the
+trampoline instructions, the encoded proc/userdata immediates, and that the
+slots are 68 bytes apart. Under Ryubing **all checks pass**:
+
+```
+PASS backend constructed
+PASS code cache initialized
+PASS first trampoline is at the guest base
+trampoline 1: guest=0x80000000 target=0x7bb440000
+PASS trampoline encodes the proc address
+trampoline 2: guest=0x80000008 target=0x7bb440044 (delta 68)
+PASS trampolines use distinct executable slots (68 bytes apart)
+PASS backend destroyed
+failures: 0
+```
+
+This proves the backend's startup allocation and trampoline path, not
+`Initialize(Processor*)`: that still needs the guest memory backend and the
+PPC test harness. The addresses are libnx-chosen and differ per run.
+
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
@@ -272,13 +317,15 @@ measurement should record the real free-heap margin.
   `ReserveFileViewPages` return honest failures — these are the guest aliasing
   path, distinct from `MappedMemory` (file contents, implemented). The strategy
   is blocked on #15.
-- **Executable trampoline memory for `A64Backend`.** The backend constructor
-  allocates one RWX heap block for guest trampolines, which Horizon cannot
-  provide. It needs a second libnx JIT buffer with the same write/execute split
-  as the code cache (M2 follow-up).
-- **Fault handling.** `ExceptionHandler::Install` is not implemented; there is
-  no resumable user fault handler. MMIO and write-watching must not depend on
-  faults (#15).
+- **Guest memory backend / Processor.** `A64Backend` can be constructed and
+  creates trampolines, but `Initialize(Processor*)` still needs a `Memory`
+  implementation. Edge's `Memory::Initialize` reserves a 4.5 GiB file mapping,
+  which Horizon cannot represent; the software-TLB backend is the next slice.
+- **Fault handling.** `ExceptionHandler::Install`/`Uninstall` are no-ops and a
+  fault terminates the process. There is no resumable user fault handler, so
+  MMIO and write-watching must not depend on faults (#15).
+- **Capstone.** Debug disassembly is stubbed out; the real library is needed
+  before JIT machine-code dumps are useful.
 - **Real XexModule** and the kernel/emulator chain (M5), including the GCC 16
   union fix.
 
@@ -301,11 +348,16 @@ measurement should record the real free-heap margin.
 - **CRTP hid an alias bug.** `CodeCacheBase` dispatches `FlushCodeRange` through
   `A64CodeCache`, so a derived override was never called. The probe's patch test
   caught the stale instruction. Patch 0002 makes the hook virtual.
+- **A second JIT buffer is enough for trampolines.** Guest trampolines need a
+  writable and an executable view, not one RWX block; `jitCreate` gives both,
+  and the code cache's indirection table can point at an arbitrary RX address.
+  Patch 0003 carries the split through `A64Backend`.
 
 ## Next slices
 
-1. `A64Backend` bring-up: allocate guest trampolines from a second libnx JIT
-   buffer, add the honest `ExceptionHandler` stub, and create a Processor.
+1. Guest memory backend in software-TLB mode: a physical backing pool, 4 KiB
+   guest→host entries including the 0xA/0xC/0xE mirrors, and forcing the A64
+   backend's `guest_tlb_` path. This unblocks the PPC test suite and M5.
 2. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
    between aliasing candidates and a software TLB. The honest current answer is
    "one view, no aliasing".

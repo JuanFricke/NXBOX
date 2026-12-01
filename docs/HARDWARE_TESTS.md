@@ -25,6 +25,7 @@ cmake --build build/shell
 | `nxbox-threadtest.nro` | `nxbox/threadtest.log` | threading primitives including fibers | 47 `PASS`, `failures: 0` |
 | `nxbox-jitprobe.nro` | `nxbox/jitprobe.log` | libnx JIT type and W^X transition cost | sizes execute/patch; record `type=` and transition ms per size |
 | `nxbox-codecachetest.nro` | `nxbox/codecachetest.log` | Edge's A64 code cache on libnx JIT | all `PASS`, `failures: 0`; record `jit type=`, 1 GiB init breakdown, place/patch ms |
+| `nxbox-backendtest.nro` | `nxbox/backendtest.log` | `A64Backend` construction + guest trampolines | all `PASS`, `failures: 0`; record trampoline target deltas |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 
@@ -39,7 +40,8 @@ For every run, record:
 - the full log from `sdmc:/nxbox/`.
 
 Paste results into the matching issue: shell → #3, JIT → #4, code cache → #4/#5,
-threading/fibers → #9, platform probe → #15, mapped memory/link test → #11.
+backend trampolines → #4/#5, threading/fibers → #9, platform probe → #15,
+mapped memory/link test → #11.
 
 ## Labelling
 

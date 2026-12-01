@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Three patch files are kept in `patches/`; the script applies them idempotently
+Four patch files are kept in `patches/`; the script applies them idempotently
 and handles LF/CRLF worktrees.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
@@ -112,6 +112,14 @@ and handles LF/CRLF worktrees.
 | Change | Why |
 | --- | --- |
 | Make `A64CodeCache::FlushCodeRange` virtual | `CodeCacheBase` dispatches the hook through `A64CodeCache` (CRTP), so a Horizon override was never called and patches kept stale instructions at the RX alias. The code cache probe caught this; see `docs/PLATFORM.md` slice 5. |
+
+### `patches/xenia-edge/0003-horizon-jit-trampolines.patch`
+
+| Change | Why |
+| --- | --- |
+| `xe::memory::CreateJitBuffer`/`DestroyJitBuffer` declarations under `XE_PLATFORM_HORIZON` | Guest trampolines need separate writable and executable views, not one RWX block |
+| `A64Backend` keeps a separate trampoline execute base and JIT handle | `CreateGuestTrampoline` writes through RW, flushes both ranges, and stores the RX address in the indirection table |
+| Horizon skips the fixed-address trampoline scan | The scan only exists to get fast indirection below 4 GiB; Horizon always uses encoded indirection |
 
 ## Failure table (what broke and why)
 

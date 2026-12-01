@@ -184,5 +184,51 @@ bool ReleaseFileViewPages(FileMappingHandle handle, void* base_address,
   return false;
 }
 
+namespace {
+
+struct HorizonJitBuffer {
+  Jit jit{};
+};
+
+}  // namespace
+
+JitBufferHandle CreateJitBuffer(size_t length, void** write_base_out,
+                                void** execute_base_out) {
+  if (!length || !write_base_out || !execute_base_out) {
+    return kJitBufferHandleInvalid;
+  }
+  auto* buffer =
+      static_cast<HorizonJitBuffer*>(std::malloc(sizeof(HorizonJitBuffer)));
+  if (!buffer) {
+    return kJitBufferHandleInvalid;
+  }
+  std::memset(buffer, 0, sizeof(*buffer));
+  Result rc = jitCreate(&buffer->jit, length);
+  if (R_FAILED(rc)) {
+    std::free(buffer);
+    return kJitBufferHandleInvalid;
+  }
+  // Make the RX view live once. The caller writes through the RW alias and
+  // does per-range cache maintenance; see a64_backend.cc.
+  rc = jitTransitionToExecutable(&buffer->jit);
+  if (R_FAILED(rc)) {
+    jitClose(&buffer->jit);
+    std::free(buffer);
+    return kJitBufferHandleInvalid;
+  }
+  *write_base_out = jitGetRwAddr(&buffer->jit);
+  *execute_base_out = jitGetRxAddr(&buffer->jit);
+  return buffer;
+}
+
+void DestroyJitBuffer(JitBufferHandle handle) {
+  auto* buffer = static_cast<HorizonJitBuffer*>(handle);
+  if (!buffer) {
+    return;
+  }
+  jitClose(&buffer->jit);
+  std::free(buffer);
+}
+
 }  // namespace memory
 }  // namespace xe

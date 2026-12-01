@@ -2,8 +2,10 @@ enable_language(ASM)
 
 add_library(nxbox-platform STATIC
   src/a64_code_cache_horizon.cc
+  src/capstone_horizon.cc
   src/clock_horizon.cc
   src/debugging_horizon.cc
+  src/exception_handler_horizon.cc
   src/fiber_horizon.cc
   src/fiber_switch_arm64.S
   src/filesystem_horizon.cc
@@ -53,4 +55,5 @@ add_subdirectory(jitprobe)
 if(NXBOX_LINK_EDGE)
   add_subdirectory(linktest)
   add_subdirectory(codecachetest)
+  add_subdirectory(backendtest)
 endif()
