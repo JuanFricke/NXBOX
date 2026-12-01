@@ -306,7 +306,9 @@ failures: 0
 
 This proves the backend's startup allocation and trampoline path, not
 `Initialize(Processor*)`: that still needs the guest memory backend and the
-PPC test harness. The addresses are libnx-chosen and differ per run.
+PPC test harness. The probe links the existing `xex_stub.cc` for the three
+`XexModule` symbols the backend references; the real loader is still M5. The
+addresses are libnx-chosen and differ per run.
 
 ## What is still missing
 
