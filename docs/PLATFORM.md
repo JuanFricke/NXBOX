@@ -138,6 +138,37 @@ events, semaphore counts, recursive mutant, thread create/join and
 repeating timers. Under Ryubing **all 35 pass**; `Sleep(10 ms)` measures ~14 ms
 because of emulator scheduling, not hardware.
 
+## JIT buffer probe (#4)
+
+`platform/jitprobe` allocates libnx JIT buffers, writes `mov w0, #42; ret`
+through the RW alias, flushes caches, transitions to RX, calls the code,
+transitions back, patches it to return 7, and calls again.
+
+Ryubing results (emulator, sizes 64 KiB–256 MiB):
+
+| Buffer | `jitCreate` | `TransitionToExecutable` |
+| --- | --- | --- |
+| 64 KiB | 23 ms (first) | < 1 ms |
+| 1 MiB | 1 ms | 1 ms |
+| 16 MiB | 1 ms | 12 ms |
+| 64 MiB | 5 ms | 40 ms |
+| 256 MiB | 21 ms | 146 ms |
+
+All buffers execute and patch correctly. Transition time scales with buffer
+size, because a W^X transition is whole-buffer; there is no per-page protection
+API. Consequences for the Edge code cache:
+
+- If hardware uses `JitType_SetProcessMemoryPermission` (likely without a
+  kernel patch on ≥5.0), every patch rides a whole-buffer transition. A 1 GiB
+  cache would be very expensive; batch writes, or use a smaller buffer.
+- `JitType_CodeMemory` keeps simultaneous RW/RX aliases and avoids the
+  transition, but needs the kernel patch on ≥5.0.
+- Ryubing reports `type=1` (CodeMemory); real hardware may report type 0
+  depending on Atmosphère. Do not treat the emulator value as representative.
+
+These are emulator numbers, not hardware numbers; #4 still needs the Switch
+measurement.
+
 ## What is still missing
 
 - **Full threading API.** Implemented for the API surface in slice 3, with the
@@ -147,8 +178,9 @@ because of emulator scheduling, not hardware.
   `MapFileView`, `ReserveFileViewPages` are absent; the code cache and guest
   memory will need them (#4, #15).
 - **Real XexModule** and the kernel/emulator chain (M5).
-- **Executable permissions.** No `Protect(RX)`; JIT memory must come from
-  libnx `jitCreate` (#4).
+- **Executable permissions.** `Protect(RX)` is still unsupported; JIT memory
+  must come from libnx `jitCreate` (#4). The standalone probe exists, but the
+  Edge code cache has not been moved onto it.
 
 ## Findings
 
