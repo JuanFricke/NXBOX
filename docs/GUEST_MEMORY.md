@@ -95,6 +95,8 @@ memory. Until measured, assume C for everything.
 1. Can `shmemCreate` + `svcMapSharedMemory`, or
    `tmemCreateFromMemory` + `svcMapTransferMemory`, map the same bytes at two
    addresses in the same process? Can the second address be chosen?
+   `nxbox-aliasprobe` tries transfer memory, `svcMapMemory`, shared memory and a
+   fixed 0xA0000000 mapping, and records every Result before touching a view.
 2. Does a fixed-address mapping at 0xA0000000/0xC0000000/0xE0000000 work, and
    what are the permission/alias semantics?
 3. What does a user-mode fault cost, and is any fault resumable? (Expected:
@@ -118,3 +120,23 @@ memory. Until measured, assume C for everything.
 
 Until step 1 exists, `Memory::Initialize` still fails on Horizon and the loader
 (M5) cannot start.
+
+## Emulator smoke test (Ryubing, not evidence)
+
+`nxbox-aliasprobe` ran under Ryubing 1.4.0:
+
+```
+tmemCreateFromMemory: 0x0
+svcMapTransferMemory(first): 0x0
+svcMapTransferMemory(second): 0xfa01
+svcMapMemory: 0xdc01
+svcMapTransferMemory(0xA0000000): 0xdc01
+svcQueryMemory(0xA0000000): unmapped
+failures: 2
+```
+
+That is consistent with "no second view", but Ryubing's SVC behavior is not
+hardware evidence. The fixed address was unmapped before the attempt, so the
+failure is a permission/ownership check, not a collision. The hardware run
+decides whether these results carry over.
+
