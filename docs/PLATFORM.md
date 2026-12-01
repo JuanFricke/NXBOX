@@ -100,11 +100,49 @@ Results:
   `xex_module.cc` includes `emulator.h` and hits the GCC 16 anonymous-union
   issue in `kernel_state.h`, so it is excluded from the Horizon build.
 
+## Slice 3: threading
+
+`platform/src/threading_horizon.cc` implements the `xe::threading` surface the
+kernel/GPU will need, on libnx primitives:
+
+| API | Horizon implementation |
+| --- | --- |
+| `Thread::Create/GetCurrentThread/Exit` | libnx `threadCreate`/`threadStart`/`threadWaitForExit`/`threadClose`; handles are system IDs |
+| priorities | `svcSetThreadPriority`, mapped into the hbloader 28–59 range |
+| suspended start | `threadStart` deferred until `Resume()` |
+| `Event` (manual/auto) | flags under the wait lock; auto-reset consumed by one wait |
+| `Semaphore` | count with maximum; decrement on wait |
+| `Mutant` | owner thread ID + recursion count; recursive acquire, owner-checked release |
+| `Wait`/`NanoWait`/`SignalAndWait`/`WaitAny`/`WaitAll` | deadline-based waits; `WaitAll` consumes every handle, `WaitAny` only the winner |
+| `Timer` | one worker thread per timer; one-shot/repeating, synchronization vs manual reset |
+| TLS | `threadTlsAlloc/Get/Set/Free` |
+| `Sleep`/`NanoSleep`/`MaybeYield`/`SyncMemory` | `svcSleepThread`, `dmb ish` |
+
+Design: one process-wide `Mutex` + `CondVar` guards all wait state. That is
+simple and correct; the POSIX code uses per-handle locks, so if guest
+synchronization becomes a bottleneck this is the first thing to split.
+
+Deviations documented in code:
+
+- `Pulse()` on a manual-reset event is approximated as `Set()`.
+- Abandoned-mutant detection (`kAbandoned`) is not implemented.
+- `Fiber` is not implemented; only the kernel/exception paths need it.
+- One host thread per timer; a shared timer queue is the next optimization.
+- `set_name` stores the name but libnx has no current-thread rename API.
+
+### Probe
+
+`platform/threadtest` runs 35 checks: sleep timing, thread ID, TLS, manual/auto
+events, semaphore counts, recursive mutant, thread create/join and
+`GetCurrentThread`, WaitAny index, WaitAll timeout/consume, one-shot and
+repeating timers. Under Ryubing **all 35 pass**; `Sleep(10 ms)` measures ~14 ms
+because of emulator scheduling, not hardware.
+
 ## What is still missing
 
-- **Full threading API.** Only the CPU-referenced subset exists. `Event`,
-  `Semaphore`, `Mutant`, `Timer`, `Thread`, TLS, `WaitMultiple`, `Fiber` are
-  not implemented; the kernel, GPU and audio layers will need them (#9).
+- **Full threading API.** Implemented for the API surface in slice 3, with the
+  deviations listed above (Fiber, abandoned mutants, Pulse manual-reset,
+  per-timer worker). Hardware timing/affinity work is #9.
 - **File mappings / guest memory views.** `CreateFileMappingHandle`,
   `MapFileView`, `ReserveFileViewPages` are absent; the code cache and guest
   memory will need them (#4, #15).

@@ -36,6 +36,7 @@ target_include_directories(nxbox-xbyak PUBLIC
 target_compile_options(nxbox-xbyak PRIVATE -w)
 
 add_subdirectory(probe)
+add_subdirectory(threadtest)
 if(NXBOX_LINK_EDGE)
   add_subdirectory(linktest)
 endif()
