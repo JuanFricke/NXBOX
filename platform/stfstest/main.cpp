@@ -15,9 +15,11 @@
 #include "xenia/base/string.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/xam/indie_game.h"
+#include "xenia/vfs/devices/host_path_device.h"
 #include "xenia/vfs/devices/xcontent_container_device.h"
 #include "xenia/vfs/entry.h"
 #include "xenia/vfs/file.h"
+#include "xenia/vfs/virtual_file_system.h"
 
 namespace {
 
@@ -49,12 +51,6 @@ void Check(bool ok, const char* what) {
   if (!ok) {
     ++g_failures;
   }
-}
-
-// ResolvePath is protected in XContentContainerDevice (it is public on the
-// Device base), so go through the base interface.
-xe::vfs::Entry* Resolve(xe::vfs::Device* device, std::string_view path) {
-  return device->ResolvePath(path);
 }
 
 std::vector<uint8_t> ReadEntry(xe::vfs::Entry* entry) {
@@ -168,8 +164,9 @@ int main(int, char**) {
   Line("title_name='%s'", xe::to_utf8(title_name).c_str());
   Line("publisher='%s'", xe::to_utf8(publisher).c_str());
 
+  constexpr const char* kMountPath = "\\Device\\Content\\00000002";
   auto device = xe::vfs::XContentContainerDevice::CreateContentDevice(
-      "\\Device\\Content\\00000002", kPackagePath);
+      kMountPath, kPackagePath);
   Check(device != nullptr, "create STFS content device");
   if (!device || !device->Initialize()) {
     Check(false, "initialize STFS content device");
@@ -178,8 +175,14 @@ int main(int, char**) {
   }
   Check(true, "initialize STFS content device");
 
-  auto* root = Resolve(device.get(), "");
-  Check(root != nullptr, "resolve package root");
+  xe::vfs::VirtualFileSystem vfs;
+  Check(vfs.RegisterDevice(std::move(device)),
+        "register STFS device in VirtualFileSystem");
+  Check(vfs.GetDevice(kMountPath) != nullptr, "find mounted STFS device");
+
+  const std::string mount_path(kMountPath);
+  auto* root = vfs.ResolvePath(mount_path);
+  Check(root != nullptr, "resolve package root through VFS");
   if (root) {
     Line("root entries: %zu", root->children().size());
     for (const auto& child : root->children()) {
@@ -190,19 +193,19 @@ int main(int, char**) {
     }
   }
 
-  auto* game_info_xml = Resolve(device.get(), "GameInfo.xml");
-  Check(game_info_xml != nullptr, "resolve GameInfo.xml");
+  auto* game_info_xml = vfs.ResolvePath(mount_path + "\\GameInfo.xml");
+  Check(game_info_xml != nullptr, "resolve GameInfo.xml through VFS");
   const auto xml = ReadEntry(game_info_xml);
   Check(xml.size() == game_info_xml->size() && !xml.empty(),
-        "read GameInfo.xml through STFS");
+        "read GameInfo.xml through VFS");
   Check(xml.size() >= 2 && ((xml[0] == 0xFE && xml[1] == 0xFF) ||
                             (xml[0] == 0xFF && xml[1] == 0xFE)),
         "GameInfo.xml is UTF-16 with a BOM");
 
   // The XNA launcher's content folder holds the game's own root, with the
-  // managed executable under its Content subfolder.
-  auto* game_dir = Resolve(device.get(), "584E07D1");
-  Check(game_dir != nullptr, "resolve launcher content folder");
+  // managed executable beside its Content/fx/gfx/sfx folders.
+  auto* game_dir = vfs.ResolvePath(mount_path + "\\584E07D1");
+  Check(game_dir != nullptr, "resolve launcher content folder through VFS");
   if (game_dir) {
     Line("584E07D1 children: %zu", game_dir->children().size());
     for (const auto& child : game_dir->children()) {
@@ -212,8 +215,8 @@ int main(int, char**) {
            child->name().c_str());
     }
   }
-  auto* content_dir = Resolve(device.get(), "584E07D1\\Content");
-  Check(content_dir != nullptr, "resolve Content folder");
+  auto* content_dir = vfs.ResolvePath(mount_path + "\\584E07D1\\Content");
+  Check(content_dir != nullptr, "resolve Content folder through VFS");
   if (content_dir) {
     Line("Content children: %zu", content_dir->children().size());
     for (const auto& child : content_dir->children()) {
@@ -223,13 +226,40 @@ int main(int, char**) {
            child->name().c_str());
     }
   }
-  auto* exe_entry =
-      Resolve(device.get(), "584E07D1\\IMAK3Z0MB1EGAEM.exe");
-  Check(exe_entry != nullptr, "resolve managed executable");
+  auto* exe_entry = vfs.ResolvePath(
+      mount_path + "\\584E07D1\\IMAK3Z0MB1EGAEM.exe");
+  Check(exe_entry != nullptr, "resolve managed executable through VFS");
   const auto exe = ReadEntry(exe_entry);
   Check(exe_entry != nullptr && exe.size() == exe_entry->size() && !exe.empty(),
-        "read managed executable through STFS");
+        "read managed executable through VFS");
   Check(DescribeManagedPe(exe), "executable is a managed PE32 assembly");
+  Check(vfs.ResolvePath("\\Device\\Content\\FFFFFFFF\\GameInfo.xml") == nullptr,
+        "unmounted content device does not resolve");
+
+  // The kernel will also mount host paths for system files. Exercise the
+  // HostPathDevice/FileHandle/GetInfo/ListFiles path through the same VFS.
+  const std::string host_test_contents = "NXBOX host path VFS\n";
+  FILE* host_test_file = fopen("sdmc:/nxbox/vfs-host-test.txt", "wb");
+  Check(host_test_file != nullptr, "create host path test file");
+  if (host_test_file) {
+    fwrite(host_test_contents.data(), 1, host_test_contents.size(),
+           host_test_file);
+    fclose(host_test_file);
+  }
+  constexpr const char* kHostMountPath = "\\Device\\Harddisk0";
+  auto host_device = std::make_unique<xe::vfs::HostPathDevice>(
+      kHostMountPath, "sdmc:/nxbox", true, false, "HostPath");
+  Check(host_device->Initialize(), "initialize host path device");
+  Check(vfs.RegisterDevice(std::move(host_device)),
+        "register host path device in VirtualFileSystem");
+  auto* host_entry =
+      vfs.ResolvePath(std::string(kHostMountPath) + "\\vfs-host-test.txt");
+  Check(host_entry != nullptr, "resolve host path file through VFS");
+  const auto host_data = ReadEntry(host_entry);
+  Check(host_data.size() == host_test_contents.size() &&
+            std::memcmp(host_data.data(), host_test_contents.data(),
+                        host_test_contents.size()) == 0,
+        "read host path file through VFS");
 
   const auto game = xe::kernel::xam::ReadIndieGame(kPackagePath);
   Check(game.has_value(), "ReadIndieGame parses GameInfo.xml");

@@ -45,6 +45,10 @@ set(_edge "${CMAKE_SOURCE_DIR}/external/xenia-edge")
 add_library(nxbox-vfs STATIC
   ${_edge}/src/xenia/vfs/device.cc
   ${_edge}/src/xenia/vfs/entry.cc
+  ${_edge}/src/xenia/vfs/virtual_file_system.cc
+  ${_edge}/src/xenia/vfs/devices/host_path_device.cc
+  ${_edge}/src/xenia/vfs/devices/host_path_entry.cc
+  ${_edge}/src/xenia/vfs/devices/host_path_file.cc
   ${_edge}/src/xenia/vfs/devices/xcontent_container_device.cc
   ${_edge}/src/xenia/vfs/devices/xcontent_container_entry.cc
   ${_edge}/src/xenia/vfs/devices/xcontent_container_file.cc

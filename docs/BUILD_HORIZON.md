@@ -183,9 +183,10 @@ Proven:
 - Edge's portable base (logging, filesystem abstraction, cvars, strings,
   threading interfaces, memory bookkeeping) and the PPC CPU core + a64 backend
   are accepted by GCC 16 for `aarch64-none-elf` with libnx headers.
-- Edge's STFS/SVOD content devices, `indie_game.cc`, and pugixml compile into
-  `nxbox-vfs`; `nxbox-stfstest` mounts the target GOD payload and reads it
-  under Ryubing.
+- Edge's STFS/SVOD content devices, `VirtualFileSystem`, host path device,
+  `indie_game.cc`, and pugixml compile into `nxbox-vfs`;
+  `nxbox-stfstest` mounts the target GOD payload and a host directory through
+  the VFS and reads both under Ryubing.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
   compiled out at runtime on Horizon.
 

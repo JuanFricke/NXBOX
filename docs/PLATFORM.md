@@ -454,6 +454,37 @@ proves package access and launch-data construction, not boot: the game still
 needs `xna_titlelauncher.xex` from the user's own system files, the kernel/XAM
 chain, and a GPU backend.
 
+## Slice 10: VirtualFileSystem mount and host paths
+
+`nxbox-vfs` now also compiles Edge's `VirtualFileSystem`,
+`HostPathDevice`, `HostPathEntry`, and `HostPathFile`. The probe registers the
+STFS device at `\Device\Content\00000002` and resolves the root,
+`GameInfo.xml`, the launcher folder, and the managed executable through the
+same mount table the kernel will use. An unmounted content path is checked to
+fail. It also mounts `sdmc:/nxbox` read-only at `\Device\Harddisk0`, creates a
+small file there, and reads it back through `HostPathFile` → Horizon
+`FileHandle` → `GetInfo`/`ListFilesUnsorted`.
+
+New checks in the same Ryubing run:
+
+```
+PASS register STFS device in VirtualFileSystem
+PASS resolve package root through VFS
+PASS read GameInfo.xml through VFS
+PASS resolve managed executable through VFS
+PASS read managed executable through VFS
+PASS unmounted content device does not resolve
+PASS initialize host path device
+PASS register host path device in VirtualFileSystem
+PASS resolve host path file through VFS
+PASS read host path file through VFS
+failures: 0
+```
+
+Guest-path resolution is now proven. The remaining bridge to the game is
+`ContentManager`/`KernelState`: nothing yet maps a launch-record file name to
+this mount or passes the launch data to XAM.
+
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
@@ -480,11 +511,12 @@ chain, and a GPU backend.
 - **The kernel/emulator chain (M5)** around the real `XexModule`, which loads
   and runs on its own (slice 8) but still needs `KernelState`, `UserModule` and
   the export/module tables. The GCC 16 union fix is already in patch 0004.
-- **Kernel VFS mount and XNA runtime.** The STFS device itself mounts and reads
-  files, but it is not registered in a `VirtualFileSystem`, the launch record is
-  not passed to XAM, and managed XNA executables are still
-  `X_STATUS_NOT_IMPLEMENTED` in `user_module.cc`. The XBLIG title additionally
-  needs `xna_titlelauncher.xex` from the console's system files.
+- **Kernel ContentManager and XNA runtime.** The VFS mount table now resolves
+  `\Device\Content\...` and host paths, but `ContentManager` is not wired to a
+  `KernelState`, the launch record is not passed to XAM, and managed XNA
+  executables are still `X_STATUS_NOT_IMPLEMENTED` in `user_module.cc`. The
+  XBLIG title additionally needs `xna_titlelauncher.xex` from the console's
+  system files.
 
 ## Findings
 
@@ -512,9 +544,9 @@ chain, and a GPU backend.
 
 ## Next slices
 
-1. Register the STFS content device in `VirtualFileSystem` at the guest
-   `\Device\Content\...` path and wire `ContentManager`/`IndieGamePackagePath`
-   to it. The device itself is already proven; this is the kernel-side mount.
+1. Wire `ContentManager`/`IndieGamePackagePath` to the VFS mount table and
+   pass the 0x34 launch record to XAM. The device and guest paths are already
+   proven; this is the kernel-side content lookup.
 2. The real kernel/XAM chain (M5): `KernelState`, `UserModule`, the XNA title
    launcher, and the managed-executable path. `user_module.cc` still returns
    `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic. The launcher comes from

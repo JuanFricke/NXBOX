@@ -32,7 +32,7 @@ cmake --build build/shell
 | `nxbox-memorytest.nro` | `nxbox/memorytest.log` | `xe::Memory` on the page table | all `PASS`, `failures: 0` |
 | `nxbox-ppctest.nro` | `nxbox/ppctest.log` | one translated PPC function | all `PASS`, `r3 = 0x2a` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX | all `PASS`, `r3 = 0x2a`; needs `sdmc:/nxbox/test.xex` |
-| `nxbox-stfstest.nro` | `nxbox/stfstest.log` | Edge STFS device mounts a GOD package, reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
+| `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 
