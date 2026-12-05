@@ -62,7 +62,7 @@ tools/build-horizon.sh                 # Release by default
 ```
 
 The script initializes the 13 third-party submodules the minimal build needs,
-applies two patches, configures with `XENIA_HORIZON_MINIMAL=ON` and
+applies the patch series, configures with `XENIA_HORIZON_MINIMAL=ON` and
 `XENIA_HORIZON_CPU=ON`, and builds:
 
 - `xenia-base`
@@ -83,11 +83,11 @@ shipped binary size.
 
 ## Patches
 
-Nine patch files are kept in `patches/` (eight for Edge, one for
+Eleven patch files are kept in `patches/` (ten for Edge, one for
 xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
 worktrees. It finds the newest already-applied patch from the end of the
 series, so an earlier patch whose context was changed by a later one (0005 by
-0006) is not misread as unapplied.
+0006, 0005 by 0009) is not misread as unapplied.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
 
@@ -158,6 +158,18 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | --- | --- |
 | Declare `timegm` on Horizon in `vfs/devices/stfs_xbox.h` | STFS FAT timestamps are UTC and the inline decoder calls `timegm`; newlib has neither the declaration nor the function. `platform/src/libc_horizon.cc` supplies the implementation. |
 
+### `patches/xenia-edge/0009-horizon-page-table-lookup-scratch.patch`
+
+| Change | Why |
+| --- | --- |
+| `EmitPageTableLookup` uses x16 for the page index and x17 for the table pointer | The inline MMIO check keeps the guest address in w17; using w17 as the index made a store/load address `(address >> 12)` instead of `address`. Found by `nxbox-ppcsuite`'s store test. |
+
+### `patches/xenia-edge/0010-horizon-null-mmio-lookup.patch`
+
+| Change | Why |
+| --- | --- |
+| `Memory::LookupVirtualMappedRange` returns null when no MMIO handler is installed | The constant-propagation pass calls it for constant store addresses; Horizon has no resumable fault handler, so `mmio_handler_` is null and the old code crashed while compiling the first store. |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -175,6 +187,8 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | 11 | `kernel_state.h`: `be<uint16_t>` member in anonymous aggregate | GCC 16 rejects non-trivial members | four `be<uint16_t>` fields, same 8-byte guest layout (patch 0004) | fixed |
 | 12 | `xex_module.cc` includes `emulator.h` → kernel/APU/GPU headers | layering | source now compiles for Horizon; still excluded from the archive until the kernel/Emulator symbols exist (M5) | open (M5) |
 | 13 | `stfs_xbox.h: timegm was not declared` / no `timegm` in newlib | POSIX UTC conversion | declare on Horizon (patch 0008) + supply it in `platform/src/libc_horizon.cc` | fixed |
+| 14 | guest store used `(address >> 12)` after page-table lookup | `w17` scratch collision with the inline MMIO check | use x16/x17 reservation (patch 0009) | fixed |
+| 15 | compile-time crash in `LookupVirtualMappedRange` on the first constant store | null MMIO handler on Horizon | null guard (patch 0010) | fixed |
 
 ## What this proves / does not prove
 
@@ -187,6 +201,9 @@ Proven:
   `indie_game.cc`, and pugixml compile into `nxbox-vfs`;
   `nxbox-stfstest` mounts the target GOD payload and a host directory through
   the VFS and reads both under Ryubing.
+- The multi-instruction PPC suite (`nxbox-ppcsuite`) runs eight functions
+  covering ALU, shifts, multiplies, loops, branches, calls, stores/loads and
+  rotates; it passes under Ryubing after patches 0009 and 0010.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
   compiled out at runtime on Horizon.
 
@@ -212,7 +229,7 @@ Not proven:
 2. Register the STFS device in `VirtualFileSystem` and replace the kernel/XAM
    stubs, then bring up the XNA title launcher from the user's own system files.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch series is now eight Edge
+   stable, to catch GCC/devkitPro drift. The patch series is now ten Edge
    patches plus the nested xbyak patch.
 
 ## Reproduction notes

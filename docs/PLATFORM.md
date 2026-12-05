@@ -30,6 +30,7 @@ platform/
   guestmemtest/main.cpp   NRO for the page-table/mirror prototype
   memorytest/main.cpp      NRO that runs xe::Memory on the page table
   ppctest/main.cpp        NRO that executes one translated PPC function
+  ppcsuite/main.cpp       NRO that runs the multi-instruction PPC suite
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
 ```
@@ -484,6 +485,41 @@ failures: 0
 Guest-path resolution is now proven. The remaining bridge to the game is
 `ContentManager`/`KernelState`: nothing yet maps a launch-record file name to
 this mount or passes the launch data to XAM.
+
+## Slice 11: multi-instruction PPC suite and two JIT fixes
+
+`tools/make-ppc-suite.py` uses Edge's `ppcasm` and `xexbuild` to place eight
+independent test functions in a code page at 0x82010000 and an address table in
+a data page at 0x82020000. `nxbox-ppcsuite` loads the XEX, reads the table
+through the guest page table, resolves each function, and checks its result:
+
+| Test | Result |
+| --- | --- |
+| `add` (100 + 23) | 123 |
+| `shift` (1 << 8) | 256 |
+| `mul` (6 * 7) | 42 |
+| `loop_sum_1_to_10` | 55 |
+| `compare_5_lt_7` | 1 |
+| `call_helper_plus_1` | 8 |
+| `store_load` (stw/lwz 0xDEADBEEF) | 0xDEADBEEF |
+| `rotate_mask` (rlwinm 0x12345678 & 0xFF) | 0x78 |
+
+Under Ryubing all eight pass with `failures: 0`. The suite found two real
+Horizon issues that the single `li r3, 42` test could not reach:
+
+- **Patch 0009, page-table lookup scratch.** `EmitPageTableLookup` used `w17`
+  for the page index while the inline MMIO check path keeps the guest address
+  in `w17`. A store could therefore address `(address >> 12)` instead of
+  `address`. The lookup now uses reserved `x16` for the index and `x17` for
+  the table pointer, leaving `w17` intact.
+- **Patch 0010, null MMIO lookup.** The constant-propagation pass asks
+  `Memory::LookupVirtualMappedRange` for every constant store address.
+  `Memory` has no MMIO handler on Horizon, so the old unconditional
+  `mmio_handler_->LookupRange` crashed while compiling the first store.
+  The lookup now returns null when no handler is installed.
+
+These fixes are needed before any real title can execute a store, not just the
+test suite.
 
 ## What is still missing
 

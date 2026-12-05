@@ -1,0 +1,15 @@
+diff --git a/src/xenia/memory.cc b/src/xenia/memory.cc
+--- a/src/xenia/memory.cc
++++ b/src/xenia/memory.cc
+@@ -885,6 +885,11 @@
+ }
+ 
+ cpu::MMIORange* Memory::LookupVirtualMappedRange(uint32_t virtual_address) {
++  // Horizon has no resumable fault handler, so no MMIO handler is installed.
++  // The compiler still asks about constant store addresses; answer "none".
++  if (!mmio_handler_) {
++    return nullptr;
++  }
+   return mmio_handler_->LookupRange(virtual_address);
+ }
+ 

@@ -31,6 +31,7 @@ cmake --build build/shell
 | `nxbox-guestmemtest.nro` | `nxbox/guestmemtest.log` | page table + physical mirror prototype | all `PASS`, `failures: 0` |
 | `nxbox-memorytest.nro` | `nxbox/memorytest.log` | `xe::Memory` on the page table | all `PASS`, `failures: 0` |
 | `nxbox-ppctest.nro` | `nxbox/ppctest.log` | one translated PPC function | all `PASS`, `r3 = 0x2a` |
+| `nxbox-ppcsuite.nro` | `nxbox/ppcsuite.log` | eight PPC functions (ALU, branch, call, load/store, rotate) | all 8 `PASS`, `failures: 0`; needs `sdmc:/nxbox/ppc-suite.xex` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX | all `PASS`, `r3 = 0x2a`; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
@@ -38,6 +39,9 @@ cmake --build build/shell
 
 `nxbox-xextest` also needs its test title: run `python3 tools/make-test-xex.py`
 and copy `build/test.xex` to `sdmc:/nxbox/test.xex`.
+
+`nxbox-ppcsuite` needs the suite title: run `python3 tools/make-ppc-suite.py`
+and copy `build/ppc-suite.xex` to `sdmc:/nxbox/ppc-suite.xex`.
 
 `nxbox-stfstest` needs a real installed-content package. Copy the GOD payload
 file (the hash-named file under `<TitleID>/00000002/` in the user's own dump)

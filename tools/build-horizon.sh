@@ -117,7 +117,9 @@ apply_series "$EDGE" \
   "$ROOT/patches/xenia-edge/0005-horizon-guest-page-table.patch" \
   "$ROOT/patches/xenia-edge/0006-horizon-page-table-memory.patch" \
   "$ROOT/patches/xenia-edge/0007-horizon-xex-loader-probe.patch" \
-  "$ROOT/patches/xenia-edge/0008-horizon-stfs-timegm.patch"
+  "$ROOT/patches/xenia-edge/0008-horizon-stfs-timegm.patch" \
+  "$ROOT/patches/xenia-edge/0009-horizon-page-table-lookup-scratch.patch" \
+  "$ROOT/patches/xenia-edge/0010-horizon-null-mmio-lookup.patch"
 apply_series "$EDGE/third_party/xbyak_aarch64" \
   "$ROOT/patches/xbyak-aarch64/0001-horizon-port.patch"
 
