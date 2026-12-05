@@ -14,6 +14,7 @@ platform/
   src/a64_code_cache_horizon.h   NXBOX accessors used by the probe
   src/capstone_horizon.cc stub for debug disassembly
   src/clock_horizon.cc    xe::Clock platform ticks/wall clock
+  src/content_package_horizon.cc GOD scan + GameInfo.bin parser
   src/debugging_horizon.cc xe::debugging + console/message-box stubs
   src/exception_handler_horizon.cc no-op fault registration
   src/fiber_horizon.cc    xe::threading::Fiber over a context switch
@@ -33,6 +34,7 @@ platform/
   ppcsuite/main.cpp       NRO that runs the multi-instruction PPC suite
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
+  contenttest/main.cpp    NRO that finds a GOD package and parses GameInfo.bin
 ```
 
 Build:
@@ -520,6 +522,45 @@ Horizon issues that the single `li r3, 42` test could not reach:
 
 These fixes are needed before any real title can execute a store, not just the
 test suite.
+
+## Slice 12: GOD directory discovery and GameInfo.bin
+
+`platform/src/content_package_horizon.cc` supplies the two pieces the content
+manager will need before it can find an installed indie game:
+
+- `FindContentPackage(root)` walks a content root (depth-limited), reads the
+  first four bytes of each file, and returns the first `CON `/`LIVE`/`PIRS`
+  XContent package.
+- `ParseGameInfoBin(data)` parses the XNA `EXEC` block: the virtual title ID at
+  0x08, the executable name at 0x29, the platform string at 0x54, then the
+  `COMM` title ID and `TITL` UTF-16BE title name chunks.
+
+`nxbox-contenttest` discovers the package in
+`sdmc:/nxbox/content/<TitleID>/00000002/<hash>`, mounts it through
+`VirtualFileSystem`, parses `GameInfo.bin`, and cross-checks it against
+`GameInfo.xml` through `ReadIndieGame`. It also resolves the executable named
+by `GameInfo.bin`, checks its PE header, and builds launch data from the real
+package file name.
+
+Under Ryubing:
+
+```
+PASS find GOD package under content root
+package=4385C4E12BC17EA304939F3C11A4C2923C5F9F6658
+PASS parse GameInfo.bin EXEC block
+virtual_id=f030e2bf95a04d548ef88c2263b78f0c
+exe=IMAK3Z0MB1EGAEM.exe platform='Xbox 360.v3.0'
+title_id=0x585502A6 name='I MAED A GAM3 W1TH Z0MB1ES!!!1'
+PASS GameInfo.xml and GameInfo.bin agree on the virtual title ID
+PASS GameInfo.xml and GameInfo.bin agree on the title ID
+PASS GameInfo.xml and GameInfo.bin agree on the title name
+PASS the named executable exists in the package
+PASS launch data round-trips the discovered package name
+failures: 0
+```
+
+The XNA launcher itself still reads `GameInfo.bin` at runtime; this slice only
+proves NXBOX can discover and validate the same metadata.
 
 ## What is still missing
 

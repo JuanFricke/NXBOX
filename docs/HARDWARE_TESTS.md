@@ -34,6 +34,7 @@ cmake --build build/shell
 | `nxbox-ppcsuite.nro` | `nxbox/ppcsuite.log` | eight PPC functions (ALU, branch, call, load/store, rotate) | all 8 `PASS`, `failures: 0`; needs `sdmc:/nxbox/ppc-suite.xex` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX | all `PASS`, `r3 = 0x2a`; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
+| `nxbox-contenttest.nro` | `nxbox/contenttest.log` | finds a GOD package and parses `GameInfo.bin` | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/content/<TitleID>/00000002/<hash>` |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 
@@ -46,6 +47,10 @@ and copy `build/ppc-suite.xex` to `sdmc:/nxbox/ppc-suite.xex`.
 `nxbox-stfstest` needs a real installed-content package. Copy the GOD payload
 file (the hash-named file under `<TitleID>/00000002/` in the user's own dump)
 to `sdmc:/nxbox/package`. It contains game data and must never be committed.
+
+`nxbox-contenttest` expects the same payload in the real GOD layout, at
+`sdmc:/nxbox/content/<TitleID>/00000002/<hash>`. It discovers the file by its
+XContent magic instead of a fixed name.
 
 ## Recording results
 
