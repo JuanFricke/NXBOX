@@ -45,13 +45,26 @@ git -C "$EDGE" submodule update --init --depth 1 -- \
   third_party/capstone \
   third_party/mbedtls
 
-apply_patch() {
+patch_reverse_applied() {
   dir="$1"
   patch="$2"
   if git -C "$dir" apply --reverse --check "$patch" >/dev/null 2>&1; then
-    echo "already applied: $(basename "$patch")"
-    return
+    return 0
   fi
+  # Windows checkouts can be CRLF while the patch is LF.
+  tmp="$(mktemp)"
+  sed 's/$/\r/' "$patch" >"$tmp"
+  if git -C "$dir" apply --reverse --check "$tmp" >/dev/null 2>&1; then
+    rm -f "$tmp"
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+patch_apply_forward() {
+  dir="$1"
+  patch="$2"
   if git -C "$dir" apply --check "$patch" >/dev/null 2>&1; then
     git -C "$dir" apply "$patch"
     echo "applied: $(basename "$patch")"
@@ -62,34 +75,50 @@ apply_patch() {
   # so the same patch works on both LF (Linux) and CRLF (MSYS2) worktrees.
   tmp="$(mktemp)"
   sed 's/$/\r/' "$patch" >"$tmp"
-  if git -C "$dir" apply --reverse --check "$tmp" >/dev/null 2>&1; then
-    echo "already applied: $(basename "$patch")"
-  elif git -C "$dir" apply --check "$tmp" >/dev/null 2>&1; then
+  if git -C "$dir" apply --check "$tmp" >/dev/null 2>&1; then
     git -C "$dir" apply "$tmp"
     echo "applied (CRLF): $(basename "$patch")"
-  else
     rm -f "$tmp"
-    echo "error: cannot apply $patch to $dir" >&2
-    exit 1
+    return
   fi
   rm -f "$tmp"
+  echo "error: cannot apply $patch to $dir" >&2
+  exit 1
 }
 
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0001-horizon-minimal-build.patch"
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0002-a64-code-cache-virtual-flush.patch"
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0003-horizon-jit-trampolines.patch"
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0004-gcc16-kernel-version.patch"
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0005-horizon-guest-page-table.patch"
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0006-horizon-page-table-memory.patch"
-apply_patch "$EDGE" \
-  "$ROOT/patches/xenia-edge/0007-horizon-xex-loader-probe.patch"
-apply_patch "$EDGE/third_party/xbyak_aarch64" \
+# A patch series is sequential: later patches can change the context an
+# earlier patch's reverse check looks for (0006 edits the block 0005 adds).
+# Find the newest applied patch from the end, then apply only what follows it.
+# Checking only the applied prefix also keeps a fully patched tree skippable
+# without reversing anything.
+apply_series() {
+  dir="$1"
+  shift
+  patches=("$@")
+  count=${#patches[@]}
+  last_applied=-1
+  for ((i = count - 1; i >= 0; i--)); do
+    if patch_reverse_applied "$dir" "${patches[i]}"; then
+      last_applied=$i
+      echo "already applied: $(basename "${patches[i]}")"
+      break
+    fi
+  done
+  for ((i = last_applied + 1; i < count; i++)); do
+    patch_apply_forward "$dir" "${patches[i]}"
+  done
+}
+
+apply_series "$EDGE" \
+  "$ROOT/patches/xenia-edge/0001-horizon-minimal-build.patch" \
+  "$ROOT/patches/xenia-edge/0002-a64-code-cache-virtual-flush.patch" \
+  "$ROOT/patches/xenia-edge/0003-horizon-jit-trampolines.patch" \
+  "$ROOT/patches/xenia-edge/0004-gcc16-kernel-version.patch" \
+  "$ROOT/patches/xenia-edge/0005-horizon-guest-page-table.patch" \
+  "$ROOT/patches/xenia-edge/0006-horizon-page-table-memory.patch" \
+  "$ROOT/patches/xenia-edge/0007-horizon-xex-loader-probe.patch" \
+  "$ROOT/patches/xenia-edge/0008-horizon-stfs-timegm.patch"
+apply_series "$EDGE/third_party/xbyak_aarch64" \
   "$ROOT/patches/xbyak-aarch64/0001-horizon-port.patch"
 
 : "${DEVKITPRO:=/opt/devkitpro}"

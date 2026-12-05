@@ -37,6 +37,29 @@ add_library(nxbox-core STATIC
 target_compile_features(nxbox-core PRIVATE cxx_std_20)
 target_link_libraries(nxbox-core PUBLIC nxbox-platform)
 
+# The VFS subset needed to mount an installed-content package (STFS/SVOD).
+# These are Edge's real device, entry and file implementations, not a parser
+# copy; the full VFS target is not in the Horizon minimal build. Compile them
+# here so the loader and the STFS probe share one path.
+set(_edge "${CMAKE_SOURCE_DIR}/external/xenia-edge")
+add_library(nxbox-vfs STATIC
+  ${_edge}/src/xenia/vfs/device.cc
+  ${_edge}/src/xenia/vfs/entry.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_container_device.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_container_entry.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_container_file.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_devices/stfs_container_device.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_devices/stfs_container_entry.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_devices/stfs_container_file.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_devices/svod_container_device.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_devices/svod_container_entry.cc
+  ${_edge}/src/xenia/vfs/devices/xcontent_devices/svod_container_file.cc
+  ${_edge}/src/xenia/kernel/xam/indie_game.cc
+  ${_edge}/third_party/pugixml/src/pugixml.cpp
+)
+target_compile_features(nxbox-vfs PRIVATE cxx_std_20)
+target_link_libraries(nxbox-vfs PUBLIC nxbox-platform)
+
 # xbyak_aarch64 is a compiled library in Edge's build; the minimal third-party
 # path stubbed it as INTERFACE. util_impl.cpp is omitted on Horizon (no OS
 # branch); the JIT never uses xbyak's CPU probe here.
@@ -61,6 +84,7 @@ add_subdirectory(guestmemtest)
 add_subdirectory(memorytest)
 add_subdirectory(ppctest)
 add_subdirectory(xextest)
+add_subdirectory(stfstest)
 if(NXBOX_LINK_EDGE)
   add_subdirectory(linktest)
   add_subdirectory(codecachetest)

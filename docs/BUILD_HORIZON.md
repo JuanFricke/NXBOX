@@ -83,8 +83,11 @@ shipped binary size.
 
 ## Patches
 
-Seven patch files are kept in `patches/`; the script applies them idempotently
-and handles LF/CRLF worktrees.
+Nine patch files are kept in `patches/` (eight for Edge, one for
+xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
+worktrees. It finds the newest already-applied patch from the end of the
+series, so an earlier patch whose context was changed by a later one (0005 by
+0006) is not misread as unapplied.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
 
@@ -143,6 +146,18 @@ and handles LF/CRLF worktrees.
 | `ThreadState` allocates the PPC context from the heap with one page of headroom | The fixed 0xE0000000-relative host reservation is impossible on Horizon; the A64 backend context still sits immediately before the PPCContext |
 | Null-guard `SetMMIOExceptionRecordingCallback` | The Horizon memory mode has no MMIO handler yet |
 
+### `patches/xenia-edge/0007-horizon-xex-loader-probe.patch`
+
+| Change | Why |
+| --- | --- |
+| Skip `XexInfoCache::Init` when there is no `KernelState` | The loader probe parses an XEX before the kernel/Emulator exists; the cache is an optimization |
+
+### `patches/xenia-edge/0008-horizon-stfs-timegm.patch`
+
+| Change | Why |
+| --- | --- |
+| Declare `timegm` on Horizon in `vfs/devices/stfs_xbox.h` | STFS FAT timestamps are UTC and the inline decoder calls `timegm`; newlib has neither the declaration nor the function. `platform/src/libc_horizon.cc` supplies the implementation. |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -159,6 +174,7 @@ and handles LF/CRLF worktrees.
 | 10 | `offsetof(PPCContext, r[guest_reg])` not constant | GCC vs Clang extension | arithmetic offset | patched |
 | 11 | `kernel_state.h`: `be<uint16_t>` member in anonymous aggregate | GCC 16 rejects non-trivial members | four `be<uint16_t>` fields, same 8-byte guest layout (patch 0004) | fixed |
 | 12 | `xex_module.cc` includes `emulator.h` → kernel/APU/GPU headers | layering | source now compiles for Horizon; still excluded from the archive until the kernel/Emulator symbols exist (M5) | open (M5) |
+| 13 | `stfs_xbox.h: timegm was not declared` / no `timegm` in newlib | POSIX UTC conversion | declare on Horizon (patch 0008) + supply it in `platform/src/libc_horizon.cc` | fixed |
 
 ## What this proves / does not prove
 
@@ -167,6 +183,9 @@ Proven:
 - Edge's portable base (logging, filesystem abstraction, cvars, strings,
   threading interfaces, memory bookkeeping) and the PPC CPU core + a64 backend
   are accepted by GCC 16 for `aarch64-none-elf` with libnx headers.
+- Edge's STFS/SVOD content devices, `indie_game.cc`, and pugixml compile into
+  `nxbox-vfs`; `nxbox-stfstest` mounts the target GOD payload and reads it
+  under Ryubing.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
   compiled out at runtime on Horizon.
 
@@ -189,12 +208,11 @@ Not proven:
 1. Add the remaining object-code dependencies when a consumer needs them:
    mbedtls, mspack, capstone, zlib-ng (configure step). `fmt` is header-only and
    the xbyak_aarch64 object code is built by `platform/` already.
-2. `A64Backend` bring-up: guest-trampoline JIT memory (a second libnx JIT
-   buffer with the code cache's write/execute split), an honest
-   `ExceptionHandler` stub, then create a Processor and run the PPC tests (#5).
+2. Register the STFS device in `VirtualFileSystem` and replace the kernel/XAM
+   stubs, then bring up the XNA title launcher from the user's own system files.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch set is now three files
-   (`0001`, `0002`, xbyak).
+   stable, to catch GCC/devkitPro drift. The patch series is now eight Edge
+   patches plus the nested xbyak patch.
 
 ## Reproduction notes
 

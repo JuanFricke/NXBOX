@@ -31,8 +31,17 @@ cmake --build build/shell
 | `nxbox-guestmemtest.nro` | `nxbox/guestmemtest.log` | page table + physical mirror prototype | all `PASS`, `failures: 0` |
 | `nxbox-memorytest.nro` | `nxbox/memorytest.log` | `xe::Memory` on the page table | all `PASS`, `failures: 0` |
 | `nxbox-ppctest.nro` | `nxbox/ppctest.log` | one translated PPC function | all `PASS`, `r3 = 0x2a` |
+| `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX | all `PASS`, `r3 = 0x2a`; needs `sdmc:/nxbox/test.xex` |
+| `nxbox-stfstest.nro` | `nxbox/stfstest.log` | Edge STFS device mounts a GOD package, reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
+
+`nxbox-xextest` also needs its test title: run `python3 tools/make-test-xex.py`
+and copy `build/test.xex` to `sdmc:/nxbox/test.xex`.
+
+`nxbox-stfstest` needs a real installed-content package. Copy the GOD payload
+file (the hash-named file under `<TitleID>/00000002/` in the user's own dump)
+to `sdmc:/nxbox/package`. It contains game data and must never be committed.
 
 ## Recording results
 
@@ -46,7 +55,7 @@ For every run, record:
 
 Paste results into the matching issue: shell → #3, JIT → #4, code cache → #4/#5,
 backend trampolines → #4/#5, page-table/aliasing cost → #15, threading/fibers
-→ #9, platform probe → #15, mapped memory/link test → #11.
+→ #9, platform probe → #15, mapped memory/link test/STFS → #11.
 
 ## Labelling
 

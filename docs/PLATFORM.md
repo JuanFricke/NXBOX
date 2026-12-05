@@ -28,8 +28,10 @@ platform/
   pagetabletest/main.cpp  NRO that measures the page-table access cost (#15)
   aliasprobe/main.cpp     NRO that tries the aliasing SVCs (#15)
   guestmemtest/main.cpp   NRO for the page-table/mirror prototype
-  memorytest/main.cpp     NRO that runs xe::Memory on the page table
+  memorytest/main.cpp      NRO that runs xe::Memory on the page table
   ppctest/main.cpp        NRO that executes one translated PPC function
+  xextest/main.cpp        NRO that loads a generated XEX and runs its entry
+  stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
 ```
 
 Build:
@@ -361,6 +363,97 @@ run is skipped with `_Exit` because Ryubing crashes in `jitClose`/`mutexLock`
 after `main` returns; the execution result is unaffected, but the shutdown path
 needs a fix before relying on clean exits.
 
+## Slice 8: real XEX loader probe
+
+`nxbox-xextest` exercises Edge's actual `XexModule` rather than `RawModule`:
+
+- `tools/make-test-xex.py` builds a minimal XEX with `tools/xex/xexbuild.py`:
+  one code page at 0x82010000 containing `li r3, 42; blr`, no imports,
+  uncompressed and unencrypted.
+- The probe sets up page-table memory, creates `Processor` + A64 backend,
+  calls `XexModule::Load`/`LoadContinue`, adds the module, resolves the entry
+  point, and calls it.
+- The loader-only stubs (`platform/xextest/stubs.cc`) cover the parts of
+  mbedtls, mspack, `KernelState`, `UserModule`, `XObject` and the VFS that the
+  loader references but does not need for an import-free XEX. They are not
+  product code; the real kernel and crypto/LZX objects replace them at M5.
+- Patch 0007 skips the info cache when there is no `KernelState`/`Emulator`.
+
+Under Ryubing the generated XEX loads at 0x82000000 (image size 0x20000) and
+returns 42:
+
+```
+PASS XexModule::Load
+PASS XEX marked loaded
+base=0x82000000 image_size=0x20000
+PASS AddModule
+PASS ResolveFunction(0x82010000)
+r3 = 0x2a
+PASS XEX entry returned 42 in r3
+failures: 0
+```
+
+This proves the loader → A64 → page-table path on a synthetic title. The
+XBLIG package in the target folder is not a native XEX: it contains a managed
+XNA `.exe` and runs through `xna_titlelauncher.xex` from the console's system
+files. That launcher, the full kernel, and the GPU are still required before
+the game itself can boot.
+
+## Slice 9: STFS/GOD package mount and indie launch data
+
+`nxbox-stfstest` mounts a real installed-content package with Edge's VFS
+device, not the host-side parser:
+
+- `platform/src/filesystem_horizon.cc` now implements `FileHandle` over
+  newlib `FILE` (offset reads/writes, flush; no `ftruncate`, so `SetLength`
+  fails honestly), plus the portable `GetInfo`/`ListFilesUnsorted` pieces.
+- `platform/src/libc_horizon.cc` supplies `timegm`; newlib has no UTC
+  conversion and STFS FAT timestamps are UTC. Patch 0008 declares it for
+  `stfs_xbox.h`.
+- `nxbox-vfs` compiles Edge's `XContentContainerDevice`, `StfsContainerDevice`,
+  the SVOD sibling, `indie_game.cc`, and pugixml. This is the same device Edge
+  mounts; the full `VirtualFileSystem` wrapper is left for the kernel slice.
+- `nxbox-stfstest` reads `sdmc:/nxbox/package` (the hash-named GOD payload
+  file), validates the XContent/STFS header, lists the package root, reads
+  `GameInfo.xml` through the STFS block chain, parses it with
+  `ReadIndieGame`, resolves the managed executable, checks its PE32 + CLR
+  runtime header, and builds `MakeIndieGameLaunchData`.
+
+Under Ryubing with the target package (`sdmc:/nxbox/package` is the 13,324,288
+byte GOD payload), all checks pass:
+
+```
+PASS read XContent container header
+PASS content type is marketplace content
+PASS package is XNA title-launcher content
+title_id=0x584E07D2 header_size=0xAD0E blocks=3222 free=0 data_files=0
+display_name='I MAED A GAM3 W1TH Z0MB1ES!!!1'
+PASS initialize STFS content device
+PASS read GameInfo.xml through STFS
+PASS GameInfo.xml is UTF-16 with a BOM
+584E07D1 children: 2
+  [D] Content
+      IMAK3Z0MB1EGAEM.exe
+PASS resolve managed executable
+PASS read managed executable through STFS
+PE: machine=0x014c sections=3 optional=0xe0 magic=0x10b dirs=16 CLR=0x2008+0x48
+PASS executable is a managed PE32 assembly
+indie title_id=0x585502A6 name='I MAED A GAM3 W1TH Z0MB1ES!!!1' virtual_id='f030e2bf95a04d548ef88c2263b78f0c' icon=0xec2
+PASS ReadIndieGame parses GameInfo.xml
+PASS launch data is 0x34 bytes
+PASS launch data has the dashboard magic
+PASS launch data round-trips the package file name
+PASS launch data carries the device ID
+failures: 0
+```
+
+The XNA package layout is `584E07D1\IMAK3Z0MB1EGAEM.exe`, with content folders
+`Content`, `fx`, `gfx`, and `sfx` beside it; `GameInfo.xml`, the icon, and the
+launcher metadata are at the package root. This is emulator-tested only. It
+proves package access and launch-data construction, not boot: the game still
+needs `xna_titlelauncher.xex` from the user's own system files, the kernel/XAM
+chain, and a GPU backend.
+
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
@@ -384,8 +477,14 @@ needs a fix before relying on clean exits.
   MMIO and write-watching must not depend on faults (#15).
 - **Capstone.** Debug disassembly is stubbed out; the real library is needed
   before JIT machine-code dumps are useful.
-- **Real XexModule** and the kernel/emulator chain (M5), including the GCC 16
-  union fix.
+- **The kernel/emulator chain (M5)** around the real `XexModule`, which loads
+  and runs on its own (slice 8) but still needs `KernelState`, `UserModule` and
+  the export/module tables. The GCC 16 union fix is already in patch 0004.
+- **Kernel VFS mount and XNA runtime.** The STFS device itself mounts and reads
+  files, but it is not registered in a `VirtualFileSystem`, the launch record is
+  not passed to XAM, and managed XNA executables are still
+  `X_STATUS_NOT_IMPLEMENTED` in `user_module.cc`. The XBLIG title additionally
+  needs `xna_titlelauncher.xex` from the console's system files.
 
 ## Findings
 
@@ -413,12 +512,16 @@ needs a fix before relying on clean exits.
 
 ## Next slices
 
-1. Guest memory backend: replace the contiguous `membase` model with the
-   non-contiguous page table described in [GUEST_MEMORY.md](GUEST_MEMORY.md).
-   Start with the PPC test runner's 64 MiB footprint, then 512 MiB.
-2. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
+1. Register the STFS content device in `VirtualFileSystem` at the guest
+   `\Device\Content\...` path and wire `ContentManager`/`IndieGamePackagePath`
+   to it. The device itself is already proven; this is the kernel-side mount.
+2. The real kernel/XAM chain (M5): `KernelState`, `UserModule`, the XNA title
+   launcher, and the managed-executable path. `user_module.cc` still returns
+   `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic. The launcher comes from
+   the user's own `sysext` files, not from this repository.
+3. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
    between aliasing candidates and a software TLB. The honest current answer is
    "one view, no aliasing".
-3. The real `XexModule`/kernel chain (M5). `kernel_state.h`'s GCC 16 union
-   issue is fixed (patch 0004) and `xex_module.cc` compiles for Horizon; it is
-   still excluded from the archive until the kernel/Emulator symbols exist.
+4. deko3d GPU backend and the Xenos shader path for the XNA D3D9 calls.
+   `XexModule` itself now loads through the page-table backend (slice 8); the
+   remaining kernel symbols are what keep it out of the archive.

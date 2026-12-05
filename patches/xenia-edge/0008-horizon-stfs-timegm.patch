@@ -1,0 +1,16 @@
+diff --git a/src/xenia/vfs/devices/stfs_xbox.h b/src/xenia/vfs/devices/stfs_xbox.h
+index 43a1d74..67faaa0 100644
+--- a/src/xenia/vfs/devices/stfs_xbox.h
++++ b/src/xenia/vfs/devices/stfs_xbox.h
+@@ -17,6 +17,11 @@
+ #include "xenia/kernel/util/xex2_info.h"
+ #include "xenia/xbox.h"
+ 
++#if XE_PLATFORM_HORIZON
++// newlib has no timegm(); platform/src/libc_horizon.cc supplies it.
++extern "C" time_t timegm(struct tm * tm);
++#endif
++
+ namespace xe {
+ namespace vfs {
+ 
