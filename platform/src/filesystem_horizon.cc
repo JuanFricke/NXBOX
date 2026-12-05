@@ -31,5 +31,14 @@ FILE* OpenFile(const std::filesystem::path& path,
   return fopen(path.string().c_str(), std::string(mode).c_str());
 }
 
+bool CreateEmptyFile(const std::filesystem::path& path) {
+  FILE* file = fopen(path.string().c_str(), "wb");
+  if (!file) {
+    return false;
+  }
+  fclose(file);
+  return true;
+}
+
 }  // namespace filesystem
 }  // namespace xe

@@ -1,0 +1,17 @@
+diff --git a/src/xenia/cpu/xex_module.cc b/src/xenia/cpu/xex_module.cc
+index 733fccb..a985e22 100644
+--- a/src/xenia/cpu/xex_module.cc
++++ b/src/xenia/cpu/xex_module.cc
+@@ -1456,7 +1456,11 @@ void XexModule::Precompile() {
+     return;
+   }
+ 
+-  info_cache_.Init(this);
++  // NXBOX: a loader-only probe may have no KernelState/Emulator yet. The info
++  // cache is only an optimization; skip it when there is no kernel.
++  if (kernel_state_) {
++    info_cache_.Init(this);
++  }
+   // Emulator::CompleteLaunch compiles the executable after plugins patch it.
+   if (!is_executable()) {
+     PrecompileDiscoveredFunctions();
