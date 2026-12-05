@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Five patch files are kept in `patches/`; the script applies them idempotently
+Six patch files are kept in `patches/`; the script applies them idempotently
 and handles LF/CRLF worktrees.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
@@ -126,6 +126,14 @@ and handles LF/CRLF worktrees.
 | Change | Why |
 | --- | --- |
 | Replace `KernelVersion`'s anonymous union with four `be<uint16_t>` fields | GCC 16 rejects non-trivial `be<>` members in an anonymous aggregate. The guest layout is unchanged (8 bytes). This unblocks compiling `xex_module.cc`; the source is still excluded from the archive until the kernel/Emulator symbols exist. |
+
+### `patches/xenia-edge/0005-horizon-guest-page-table.patch`
+
+| Change | Why |
+| --- | --- |
+| `Memory` exposes an optional non-contiguous 4 KiB page table and `TranslateHorizonPage` | Horizon cannot reserve the 4.5 GiB `membase` window; the platform page table resolves guest pages instead |
+| `A64BackendContext` carries the table pointer; `A64Emitter` gains `guest_pt()` and `EmitPageTableLookup` | The JIT can emit `table[guest >> 12] + offset` for every guest access |
+| `EmitGuestMemAccess`/`ComputeGuestHostAddress`/`EmitGuestMemAccessOffset` take the page-table path; saverest inlining and reserved loads use it too | All guest memory sequencing must agree on the mode. The path assumes each mapped range is host-contiguous across 4 KiB pages; cross-range accesses are not split yet. |
 
 ## Failure table (what broke and why)
 

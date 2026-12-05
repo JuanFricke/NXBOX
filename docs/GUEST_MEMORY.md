@@ -135,6 +135,13 @@ Until step 1 exists, `Memory::Initialize` still fails on Horizon and the loader
 mapped/unmapped translation, read-only protection flags, and unmap. It is not
 wired into `A64Emitter` or Edge's `Memory` yet; that is the next step.
 
+The A64 side now has the mode (`patches/xenia-edge/0005-...`):
+`A64Emitter::guest_pt()` emits `table[guest >> 12] + offset` for every guest
+access, including the offset and reservation sequences, and disables the
+membase-based saverest inlining. It is off until a `Memory` installs a table
+with `set_horizon_page_table()`. The emitted path assumes each mapped range is
+host-contiguous across 4 KiB pages; a cross-range access is not split yet.
+
 ## Emulator smoke test (Ryubing, not evidence)
 
 `nxbox-aliasprobe` ran under Ryubing 1.4.0:

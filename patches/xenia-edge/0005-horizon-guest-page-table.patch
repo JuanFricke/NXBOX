@@ -1,0 +1,216 @@
+diff --git a/src/xenia/cpu/backend/a64/a64_backend.cc b/src/xenia/cpu/backend/a64/a64_backend.cc
+index 5c221a6..c65ed72 100644
+--- a/src/xenia/cpu/backend/a64/a64_backend.cc
++++ b/src/xenia/cpu/backend/a64/a64_backend.cc
+@@ -1861,6 +1861,8 @@ void A64Backend::InitializeBackendContext(void* ctx) {
+   a64_ctx->code_execute_base = cache->execute_base_address();
+   a64_ctx->external_indirection_table =
+       cache->external_indirection_table_base_address();
++  a64_ctx->page_table = reinterpret_cast<uint64_t>(
++      processor_->memory()->horizon_page_table());
+   a64_ctx->guest_to_host_thunk_address =
+       reinterpret_cast<uint64_t>(guest_to_host_thunk_);
+   a64_ctx->guest_to_host_thunk_no_vec_address =
+diff --git a/src/xenia/cpu/backend/a64/a64_backend.h b/src/xenia/cpu/backend/a64/a64_backend.h
+index 0e65140..305884f 100644
+--- a/src/xenia/cpu/backend/a64/a64_backend.h
++++ b/src/xenia/cpu/backend/a64/a64_backend.h
+@@ -129,6 +129,8 @@ struct A64BackendContext {
+   uint64_t indirection_table_bias;
+   uint64_t code_execute_base;
+   uint64_t external_indirection_table;
++  // NXBOX: non-contiguous page table; zero when fastmem is used.
++  uint64_t page_table;
+   uint64_t guest_to_host_thunk_address;
+   // Same thunk without the q4-q31 save/restore, for CallExtern.
+   uint64_t guest_to_host_thunk_no_vec_address;
+diff --git a/src/xenia/cpu/backend/a64/a64_emitter.cc b/src/xenia/cpu/backend/a64/a64_emitter.cc
+index 8f61fd5..5f404fa 100644
+--- a/src/xenia/cpu/backend/a64/a64_emitter.cc
++++ b/src/xenia/cpu/backend/a64/a64_emitter.cc
+@@ -103,6 +103,7 @@ bool A64Emitter::Emit(GuestFunction* function, hir::HIRBuilder* builder,
+ 
+   current_guest_function_ = function->address();
+   guest_tlb_ = processor_->memory()->guest_tlbs_active();
++  guest_pt_ = processor_->memory()->guest_pt_active();
+ 
+   EmitFunctionInfo func_info = {};
+   bool emitted = false;
+@@ -804,6 +805,17 @@ void A64Emitter::EmitEncodedIndirectionLookup() {
+   L(indirection_ready);
+ }
+ 
++void A64Emitter::EmitPageTableLookup(const WReg& address) {
++  // table[address >> 12] holds host_page_base | flags; clear the flags.
++  // The guest access then uses x16 + address, whose low 12 bits are the
++  // offset in the page.
++  static_assert(offsetof(A64BackendContext, page_table) < 4096);
++  ldr(x16, BackendCtxPtr(offsetof(A64BackendContext, page_table)));
++  lsr(w17, address, 12);
++  ldr(x16, ptr(x16, x17, LSL, 3));
++  and_(x16, x16, uint64_t(~uint64_t(0xFFF)));
++}
++
+ void A64Emitter::Call(const hir::Instr* instr, GuestFunction* function) {
+   assert_not_null(function);
+   EnsureFpuFpcrModeForTransition();
+@@ -888,7 +900,7 @@ void A64Emitter::Call(const hir::Instr* instr, GuestFunction* function) {
+ bool A64Emitter::InlinesPPCGprLrSaveRestore(
+     const hir::Instr* instr, const GuestFunction* function) const {
+   // The inlined form addresses the stack through the membase.
+-  if (guest_tlb_ || !function->IsSaverest() ||
++  if (guest_tlb_ || guest_pt_ || !function->IsSaverest() ||
+       function->SaverestType() != SaveRestoreType::GPR) {
+     return false;
+   }
+diff --git a/src/xenia/cpu/backend/a64/a64_emitter.h b/src/xenia/cpu/backend/a64/a64_emitter.h
+index 0f0126b..5446493 100644
+--- a/src/xenia/cpu/backend/a64/a64_emitter.h
++++ b/src/xenia/cpu/backend/a64/a64_emitter.h
+@@ -160,6 +160,10 @@ class A64Emitter : public Xbyak_aarch64::CodeGenerator {
+   Xbyak_aarch64::AdrUimm BackendCtxPtr(size_t offset) const {
+     return Xbyak_aarch64::ptr(x19, static_cast<uint32_t>(offset));
+   }
++
++  // Loads the host page base of the guest address's 4 KiB page into x16.
++  // Only valid when guest_pt() is true; clears the entry's flag bits.
++  void EmitPageTableLookup(const Xbyak_aarch64::WReg& address);
+   // Context register = x20.
+   const Xbyak_aarch64::XReg& GetContextReg() const { return x20; }
+   // Memory base register = x21.
+@@ -419,6 +423,7 @@ class A64Emitter : public Xbyak_aarch64::CodeGenerator {
+   // Whether this function translates guest addresses through the context's
+   // tables rather than the membase. Decided when the function is emitted.
+   bool guest_tlb() const { return guest_tlb_; }
++  bool guest_pt() const { return guest_pt_; }
+ 
+   // Get or create a xbyak_aarch64 label for a HIR label ID.
+   Xbyak_aarch64::Label& GetLabel(uint32_t label_id);
+@@ -450,6 +455,8 @@ class A64Emitter : public Xbyak_aarch64::CodeGenerator {
+   uint64_t feature_flags_ = 0;
+   uint32_t current_guest_function_ = 0;
+   bool guest_tlb_ = false;
++  // NXBOX: guest memory is resolved through the non-contiguous page table.
++  bool guest_pt_ = false;
+ 
+   Xbyak_aarch64::Label* epilog_label_ = nullptr;
+ 
+diff --git a/src/xenia/cpu/backend/a64/a64_seq_memory.cc b/src/xenia/cpu/backend/a64/a64_seq_memory.cc
+index a649c2f..249d1c4 100644
+--- a/src/xenia/cpu/backend/a64/a64_seq_memory.cc
++++ b/src/xenia/cpu/backend/a64/a64_seq_memory.cc
+@@ -1022,7 +1022,7 @@ struct RESERVED_LOAD_I32
+     : Sequence<RESERVED_LOAD_I32, I<OPCODE_RESERVED_LOAD, I32Op, I64Op>> {
+   static void Emit(A64Emitter& e, const EmitArgType& i) {
+     const WReg guest_address = GuestAddressReg(e, i.src1, e.w12);
+-    if (e.guest_tlb()) {
++    if (e.guest_tlb() || e.guest_pt()) {
+       EmitTryAcquireReservation(e, guest_address);
+       EmitGuestMemAccess(e, i.src1, 4, false,
+                          [&](const auto& adr) { e.ldr(i.dest, adr); });
+@@ -1041,7 +1041,7 @@ struct RESERVED_LOAD_I64
+     : Sequence<RESERVED_LOAD_I64, I<OPCODE_RESERVED_LOAD, I64Op, I64Op>> {
+   static void Emit(A64Emitter& e, const EmitArgType& i) {
+     const WReg guest_address = GuestAddressReg(e, i.src1, e.w12);
+-    if (e.guest_tlb()) {
++    if (e.guest_tlb() || e.guest_pt()) {
+       EmitTryAcquireReservation(e, guest_address);
+       EmitGuestMemAccess(e, i.src1, 8, false,
+                          [&](const auto& adr) { e.ldr(i.dest, adr); });
+diff --git a/src/xenia/cpu/backend/a64/a64_seq_util.h b/src/xenia/cpu/backend/a64/a64_seq_util.h
+index bf6183c..2101bc9 100644
+--- a/src/xenia/cpu/backend/a64/a64_seq_util.h
++++ b/src/xenia/cpu/backend/a64/a64_seq_util.h
+@@ -426,6 +426,13 @@ inline uint32_t GuestTlbCrossSize(const I64Op& guest, uint32_t mask,
+ template <typename Fn>
+ inline void EmitGuestMemAccess(A64Emitter& e, const I64Op& guest, uint32_t size,
+                                bool is_write, Fn&& emit_access) {
++  if (e.guest_pt()) {
++    uint32_t mask;
++    const WReg address = GuestAddressW(e, guest, &mask);
++    e.EmitPageTableLookup(address);
++    emit_access(ptr(e.x16, address, Xbyak_aarch64::UXTW));
++    return;
++  }
+   if (e.guest_tlb()) {
+     uint32_t mask;
+     const WReg address = GuestAddressW(e, guest, &mask);
+@@ -446,6 +453,13 @@ inline void EmitGuestMemAccess(A64Emitter& e, const I64Op& guest, uint32_t size,
+ inline void ComputeGuestHostAddress(A64Emitter& e, const XReg& dst,
+                                     const I64Op& guest, uint32_t size,
+                                     bool is_write) {
++  if (e.guest_pt()) {
++    uint32_t mask;
++    const WReg address = GuestAddressW(e, guest, &mask);
++    e.EmitPageTableLookup(address);
++    e.add(dst, e.x16, address, Xbyak_aarch64::UXTW);
++    return;
++  }
+   if (e.guest_tlb()) {
+     uint32_t mask;
+     const WReg address = GuestAddressW(e, guest, &mask);
+@@ -521,6 +535,23 @@ template <typename OffsetOp, typename Fn>
+ inline void EmitGuestMemAccessOffset(A64Emitter& e, const I64Op& guest,
+                                      const OffsetOp& offset, uint32_t size,
+                                      bool is_write, Fn&& emit_access) {
++  if (e.guest_pt()) {
++    WReg address = e.w0;
++    if (guest.is_constant && offset.is_constant) {
++      const uint32_t constant = static_cast<uint32_t>(guest.constant()) +
++                                static_cast<uint32_t>(offset.constant());
++      e.mov(e.w0, static_cast<uint64_t>(constant));
++    } else if (guest.is_constant) {
++      e.mov(e.w0,
++            static_cast<uint64_t>(static_cast<uint32_t>(guest.constant())));
++      AddGuestMemoryOffset(e, e.x0, offset);
++    } else {
++      address = WReg(AddGuestMemoryOffset(e, guest.reg(), offset).getIdx());
++    }
++    e.EmitPageTableLookup(address);
++    emit_access(ptr(e.x16, address, Xbyak_aarch64::UXTW));
++    return;
++  }
+   if (e.guest_tlb()) {
+     WReg address = e.w0;
+     uint32_t cross_size = size;
+diff --git a/src/xenia/memory.h b/src/xenia/memory.h
+index acb2c18..7390037 100644
+--- a/src/xenia/memory.h
++++ b/src/xenia/memory.h
+@@ -802,6 +802,27 @@ class Memory {
+     return guest_tlbs_ && user_virtual_membase_.load(std::memory_order_acquire);
+   }
+ 
++  // NXBOX: non-contiguous 4 KiB guest page table. Entries are
++  // (host page base | flags), with bit 0 meaning present; the table is owned
++  // by platform/src/guest_memory_horizon.cc. While this is set, the A64
++  // backend resolves every guest access through it instead of membase + guest.
++  bool guest_pt_active() const { return horizon_page_table_ != nullptr; }
++  const uint64_t* horizon_page_table() const { return horizon_page_table_; }
++  void set_horizon_page_table(uint64_t* table) {
++    horizon_page_table_ = table;
++  }
++  inline uint8_t* TranslateHorizonPage(uint32_t guest_address) const {
++    if (!horizon_page_table_) {
++      return nullptr;
++    }
++    const uint64_t entry = horizon_page_table_[guest_address >> 12];
++    if (!(entry & 1)) {
++      return nullptr;
++    }
++    return reinterpret_cast<uint8_t*>((entry & ~uint64_t(0xFFF)) +
++                                      (guest_address & 0xFFF));
++  }
++
+   // The kernel address with the same contents as a user mode address.
+   uint32_t UserModeKernelAddress(uint32_t user_address) {
+     uint32_t physical_address;
+@@ -1129,6 +1150,8 @@ class Memory {
+   static constexpr size_t kGuestTlbsSize =
+       size_t(kGuestTlbEntryCount) * 3 * sizeof(uint64_t);
+   uint64_t* guest_tlbs_ = nullptr;
++  // NXBOX: non-contiguous page table, null unless the platform installed one.
++  uint64_t* horizon_page_table_ = nullptr;
+   std::atomic<UserFaultHook> user_fault_hook_{nullptr};
+ 
+   std::unique_ptr<cpu::MMIOHandler> mmio_handler_;
