@@ -142,6 +142,19 @@ membase-based saverest inlining. It is off until a `Memory` installs a table
 with `set_horizon_page_table()`. The emitted path assumes each mapped range is
 host-contiguous across 4 KiB pages; a cross-range access is not split yet.
 
+Patch 0006 wires it through Edge's `Memory`: `SetHorizonMemory` installs the
+table and map/protect hooks, `Memory::Initialize` creates the heaps without a
+file mapping or `membase`, `CommitHostPages` backs pages from the platform
+pool, and `TranslateVirtual`/`TranslateRelative` resolve through the table.
+`ThreadState` uses a heap context on Horizon. `nxbox-memorytest` passes the
+heap/translate/protect/reset checks.
+
+`nxbox-ppctest` goes one step further: it places `li r3, 42; blr` at
+0x80000000 in page-table memory, creates a `Processor` with the A64 backend,
+resolves the function, and calls it. Under Ryubing `r3 = 0x2a` and all checks
+pass. This is the first translated PPC execution on Horizon, emulator-tested
+only.
+
 ## Emulator smoke test (Ryubing, not evidence)
 
 `nxbox-aliasprobe` ran under Ryubing 1.4.0:

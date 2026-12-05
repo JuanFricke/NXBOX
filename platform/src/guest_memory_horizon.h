@@ -61,6 +61,9 @@ class GuestMemory {
   size_t virtual_size() const { return virtual_size_; }
   size_t virtual_used() const { return virtual_used_; }
 
+  uint64_t* table() { return table_; }
+  const uint64_t* table() const { return table_; }
+
  private:
   bool AllocVirtualPages(size_t count, uint8_t** out);
   bool MapPage(uint32_t guest_address, uint8_t* host, uint32_t flags);

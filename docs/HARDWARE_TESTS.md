@@ -29,6 +29,8 @@ cmake --build build/shell
 | `nxbox-pagetabletest.nro` | `nxbox/pagetabletest.log` | non-contiguous guest memory access cost | record direct vs page-table ns/access and the overhead ratio |
 | `nxbox-aliasprobe.nro` | `nxbox/aliasprobe.log` | guest memory aliasing SVCs (#15) | record every `svc*` Result; any `PASS` alias is a major finding |
 | `nxbox-guestmemtest.nro` | `nxbox/guestmemtest.log` | page table + physical mirror prototype | all `PASS`, `failures: 0` |
+| `nxbox-memorytest.nro` | `nxbox/memorytest.log` | `xe::Memory` on the page table | all `PASS`, `failures: 0` |
+| `nxbox-ppctest.nro` | `nxbox/ppctest.log` | one translated PPC function | all `PASS`, `r3 = 0x2a` |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 

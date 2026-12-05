@@ -20,12 +20,16 @@ platform/
   src/fiber_switch_arm64.S AAPCS64 callee-saved context switch
   src/guest_memory_horizon.cc 4 KiB page table + physical/virtual pools
   src/memory_horizon.cc   xe::memory heap allocation/protection/views/JIT
+  src/profiling_horizon.cc no-op profiler
+  src/stack_walker_horizon.cc no-op stack walker
   probe/main.cpp          NRO that exercises the slice and writes a log
   codecachetest/main.cpp  NRO that places and patches code in the cache
   backendtest/main.cpp    NRO that constructs A64Backend and trampolines
   pagetabletest/main.cpp  NRO that measures the page-table access cost (#15)
   aliasprobe/main.cpp     NRO that tries the aliasing SVCs (#15)
   guestmemtest/main.cpp   NRO for the page-table/mirror prototype
+  memorytest/main.cpp     NRO that runs xe::Memory on the page table
+  ppctest/main.cpp        NRO that executes one translated PPC function
 ```
 
 Build:
@@ -313,6 +317,49 @@ This proves the backend's startup allocation and trampoline path, not
 PPC test harness. The probe links the existing `xex_stub.cc` for the three
 `XexModule` symbols the backend references; the real loader is still M5. The
 addresses are libnx-chosen and differ per run.
+
+## Slice 7: guest memory and translated PPC execution
+
+The page-table prototype is now wired through Edge's `Memory` and the A64
+backend (patches 0005, 0006):
+
+- `Memory::SetHorizonMemory(hooks, table)` installs a page table and
+  map/unmap/protect callbacks supplied by `platform/src/guest_memory_horizon.cc`.
+- `Memory::Initialize()` takes a Horizon path that creates the heaps without a
+  file mapping or `membase`; `CommitHostPages` / `ApplyHostProtect` call the
+  hooks, and `TranslateVirtual` / `BaseHeap::TranslateRelative` resolve through
+  the table.
+- `ThreadState` allocates its PPC context from the heap with one page of
+  headroom instead of the fixed 0xE0000000-relative reservation. The A64
+  backend's `A64BackendContext` sits immediately before it as before.
+- Profiling and stack walking are stubs on Horizon (no microprofile, no host
+  unwinder), and `Memory::SetMMIOExceptionRecordingCallback` tolerates a null
+  MMIO handler.
+
+Probes, both under Ryubing:
+
+- `nxbox-memorytest`: page-table `Memory::Initialize`, heap allocations at
+  0x80000000/0x90000000/0x10000000, store/load, protection, unmap-after-reset.
+  All checks pass.
+- `nxbox-ppctest`: allocates a code page and stack in the page-table memory,
+  places `li r3, 42; blr` at 0x80000000, creates a `Processor` with the A64
+  backend and a `ThreadState`, resolves the function, and calls it:
+
+```
+PASS Processor::Setup
+PASS AddModule
+PASS ThreadState created
+PASS ResolveFunction(0x80000000)
+r3 = 0x2a
+PASS guest returned 42 in r3
+failures: 0
+```
+
+This is the first translated PPC instruction execution on Horizon. It is
+emulator-tested only; the A57/hardware run is still needed. Teardown after the
+run is skipped with `_Exit` because Ryubing crashes in `jitClose`/`mutexLock`
+after `main` returns; the execution result is unaffected, but the shutdown path
+needs a fix before relying on clean exits.
 
 ## What is still missing
 

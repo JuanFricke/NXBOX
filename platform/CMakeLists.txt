@@ -13,6 +13,8 @@ add_library(nxbox-platform STATIC
   src/libc_horizon.cc
   src/mapped_memory_horizon.cc
   src/memory_horizon.cc
+  src/profiling_horizon.cc
+  src/stack_walker_horizon.cc
   src/threading_horizon.cc
 )
 
@@ -56,6 +58,8 @@ add_subdirectory(jitprobe)
 add_subdirectory(pagetabletest)
 add_subdirectory(aliasprobe)
 add_subdirectory(guestmemtest)
+add_subdirectory(memorytest)
+add_subdirectory(ppctest)
 if(NXBOX_LINK_EDGE)
   add_subdirectory(linktest)
   add_subdirectory(codecachetest)

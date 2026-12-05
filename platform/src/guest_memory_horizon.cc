@@ -103,6 +103,18 @@ bool GuestMemory::MapRange(uint32_t guest_address, size_t size, bool writable) {
   }
 
   uint8_t* host = nullptr;
+  // Repeated commits of the same range (Memory::Reset then a new suite) must
+  // not allocate fresh pool pages.
+  bool all_mapped = true;
+  for (size_t i = 0; i < pages; ++i) {
+    if (!IsMapped(guest_address + static_cast<uint32_t>(i * kPageSize))) {
+      all_mapped = false;
+      break;
+    }
+  }
+  if (all_mapped) {
+    return ProtectRange(guest_address, size, writable);
+  }
   if (!AllocVirtualPages(pages, &host)) {
     return false;
   }

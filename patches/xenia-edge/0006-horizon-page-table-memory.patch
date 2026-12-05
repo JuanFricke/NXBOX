@@ -1,0 +1,221 @@
+diff --git a/src/xenia/cpu/thread_state.cc b/src/xenia/cpu/thread_state.cc
+index fb08349..10e6672 100644
+--- a/src/xenia/cpu/thread_state.cc
++++ b/src/xenia/cpu/thread_state.cc
+@@ -25,6 +25,19 @@ thread_local ThreadState* thread_state_ = nullptr;
+ 
+ static void* AllocateContext() {
+   size_t granularity = xe::memory::allocation_granularity();
++#if XE_PLATFORM_HORIZON
++  // No fixed-address reservations. One page of headroom holds the backend
++  // context immediately before the PPCContext (the A64 backend subtracts
++  // sizeof(A64BackendContext)); the returned context is page-aligned, so it
++  // satisfies ThreadState's 64-byte alignment check.
++  void* p = memory::AllocFixed(
++      nullptr, granularity + sizeof(ppc::PPCContext),
++      memory::AllocationType::kReserveCommit, memory::PageAccess::kReadWrite);
++  if (!p) {
++    xe::FatalError("Unable to allocate PPC thread context memory.");
++  }
++  return reinterpret_cast<char*>(p) + granularity;
++#else
+   for (unsigned pos32 = 0x40; pos32 < 8192; ++pos32) {
+     /*
+         we want our register which points to the context to have 0xE0000000 in
+@@ -50,16 +63,23 @@ static void* AllocateContext() {
+                            // and one page allocated before it
+     }
+   }
++#endif  // XE_PLATFORM_HORIZON
+ 
+   xe::FatalError("Unable to allocate PPC thread context memory.");
+ }
+ 
+ static void FreeContext(void* ctx) {
+   size_t granularity = xe::memory::allocation_granularity();
++#if XE_PLATFORM_HORIZON
++  memory::DeallocFixed(reinterpret_cast<char*>(ctx) - granularity,
++                       granularity + sizeof(ppc::PPCContext),
++                       memory::DeallocationType::kRelease);
++#else
+   char* true_start_of_ctx =
+       &reinterpret_cast<char*>(ctx)[-static_cast<ptrdiff_t>(granularity)];
+   memory::DeallocFixed(true_start_of_ctx, granularity + sizeof(ppc::PPCContext),
+                        memory::DeallocationType::kRelease);
++#endif
+ }
+ 
+ ThreadState::ThreadState(Processor* processor, uint32_t thread_id,
+diff --git a/src/xenia/memory.cc b/src/xenia/memory.cc
+index fe7fa6c..414175f 100644
+--- a/src/xenia/memory.cc
++++ b/src/xenia/memory.cc
+@@ -222,7 +222,45 @@ Memory::~Memory() {
+   physical_membase_ = nullptr;
+ }
+ 
++#if XE_PLATFORM_HORIZON
++bool Memory::InitializeHorizon() {
++  // No file mapping and no contiguous guest window. Pages are backed on demand
++  // by the platform page table through CommitHostPages.
++  virtual_membase_ = nullptr;
++  physical_membase_ = nullptr;
++
++  heaps_.v00000000.Initialize(this, nullptr, HeapType::kGuestVirtual,
++                              0x00000000, 0x40000000, 4096);
++  heaps_.v40000000.Initialize(this, nullptr, HeapType::kGuestVirtual,
++                              0x40000000, 0x40000000 - 0x01000000, 64 * 1024);
++  heaps_.v80000000.Initialize(this, nullptr, HeapType::kGuestXex, 0x80000000,
++                              0x10000000, 64 * 1024);
++  heaps_.v90000000.Initialize(this, nullptr, HeapType::kGuestXex, 0x90000000,
++                              0x10000000, 4096);
++
++  heaps_.physical.Initialize(this, nullptr, HeapType::kGuestPhysical, 0x00000000,
++                             0x20000000, 4096);
++  heaps_.vA0000000.Initialize(this, nullptr, HeapType::kGuestPhysical,
++                              0xA0000000, 0x20000000, 64 * 1024,
++                              &heaps_.physical);
++  heaps_.vC0000000.Initialize(this, nullptr, HeapType::kGuestPhysical,
++                              0xC0000000, 0x20000000, 16 * 1024 * 1024,
++                              &heaps_.physical);
++  heaps_.vE0000000.Initialize(this, nullptr, HeapType::kGuestPhysical,
++                              0xE0000000, 0x1FD00000, 4096, &heaps_.physical);
++  heaps_.v7F000000.Initialize(this, nullptr, HeapType::kGuestPhysical,
++                              0x7F000000, 0x00C80000, 4096, &heaps_.physical);
++  return true;
++}
++
++#endif  // XE_PLATFORM_HORIZON
++
+ bool Memory::Initialize() {
++#if XE_PLATFORM_HORIZON
++  if (horizon_memory_active()) {
++    return InitializeHorizon();
++  }
++#endif
+   file_name_ = fmt::format("xenia_memory_{}", Clock::QueryHostTickCount());
+ 
+   // Create main page file-backed mapping. This is all reserved but
+@@ -388,7 +426,9 @@ bool Memory::Initialize() {
+ 
+ void Memory::SetMMIOExceptionRecordingCallback(
+     cpu::MmioAccessRecordCallback callback, void* context) {
+-  mmio_handler_->SetMMIOExceptionRecordingCallback(callback, context);
++  if (mmio_handler_) {
++    mmio_handler_->SetMMIOExceptionRecordingCallback(callback, context);
++  }
+ }
+ 
+ static const struct {
+@@ -2923,6 +2963,18 @@ void BaseHeap::ReleasePages(uint32_t start_page_number, uint32_t page_count) {
+ bool BaseHeap::ApplyHostProtect(uint32_t start_page_number,
+                                 uint32_t end_page_number, uint32_t protect,
+                                 uint32_t* old_protect) {
++#if XE_PLATFORM_HORIZON
++  if (memory_->horizon_memory_active()) {
++    const uint32_t guest = heap_base_ + host_address_offset_ +
++                           (start_page_number << page_size_shift_);
++    const uint32_t size =
++        (end_page_number - start_page_number + 1) << page_size_shift_;
++    if (old_protect) {
++      *old_protect = kMemoryProtectRead | kMemoryProtectWrite;
++    }
++    return memory_->HorizonProtect(guest, size, IsWritableProtect(protect));
++  }
++#endif
+   const uint32_t xe_page_size = static_cast<uint32_t>(xe::memory::page_size());
+   const uint32_t page_size_mask = xe_page_size - 1;
+   const uint32_t page_count = end_page_number - start_page_number + 1;
+@@ -3026,6 +3078,14 @@ bool BaseHeap::ApplyHostProtect(uint32_t start_page_number,
+ 
+ bool BaseHeap::CommitHostPages(uint32_t start_page_number, uint32_t page_count,
+                                uint32_t protect) {
++#if XE_PLATFORM_HORIZON
++  if (memory_->horizon_memory_active()) {
++    const uint32_t guest = heap_base_ + host_address_offset_ +
++                           (start_page_number << page_size_shift_);
++    return memory_->HorizonMap(guest, page_count << page_size_shift_,
++                               IsWritableProtect(protect));
++  }
++#endif
+   const uint32_t xe_page_size = static_cast<uint32_t>(xe::memory::page_size());
+   const uint32_t page_size_mask = xe_page_size - 1;
+ 
+diff --git a/src/xenia/memory.h b/src/xenia/memory.h
+index 7390037..2b3499f 100644
+--- a/src/xenia/memory.h
++++ b/src/xenia/memory.h
+@@ -167,6 +167,11 @@ class BaseHeap {
+ 
+   template <typename T = uint8_t*>
+   inline T TranslateRelative(size_t relative_address) const {
++    if (memory_ && memory_->guest_pt_active()) {
++      return reinterpret_cast<T>(memory_->TranslateHorizonPage(
++          heap_base_ + host_address_offset_ +
++          static_cast<uint32_t>(relative_address)));
++    }
+     return reinterpret_cast<T>(membase_ + heap_base_ + host_address_offset_ +
+                                relative_address);
+   }
+@@ -542,6 +547,9 @@ class Memory {
+   // Note that the contents at the specified host address are big-endian.
+   template <typename T = uint8_t*>
+   inline T TranslateVirtual(uint32_t guest_address) const {
++    if (horizon_page_table_) {
++      return reinterpret_cast<T>(TranslateHorizonPage(guest_address));
++    }
+ #if XE_PLATFORM_WIN32 == 1
+     uint8_t* host_address = virtual_membase_ + guest_address;
+     if (guest_address >= 0xE0000000) {
+@@ -823,6 +831,40 @@ class Memory {
+                                       (guest_address & 0xFFF));
+   }
+ 
++#if XE_PLATFORM_HORIZON
++  // NXBOX: page-table-only memory mode. The platform owns the table and the
++  // backing pool; Memory uses these hooks instead of the file mapping and host
++  // mprotect. Must be set before Initialize().
++  struct HorizonMemoryHooks {
++    void* context = nullptr;
++    bool (*map)(void* context, uint32_t guest_address, size_t size,
++                bool writable) = nullptr;
++    bool (*unmap)(void* context, uint32_t guest_address, size_t size) = nullptr;
++    bool (*protect)(void* context, uint32_t guest_address, size_t size,
++                    bool writable) = nullptr;
++  };
++  void SetHorizonMemory(const HorizonMemoryHooks& hooks, uint64_t* table) {
++    horizon_hooks_ = hooks;
++    horizon_page_table_ = table;
++  }
++  bool horizon_memory_active() const { return horizon_hooks_.map != nullptr; }
++  bool HorizonMap(uint32_t guest_address, size_t size, bool writable) {
++    return horizon_hooks_.map(horizon_hooks_.context, guest_address, size,
++                              writable);
++  }
++  bool HorizonUnmap(uint32_t guest_address, size_t size) {
++    return horizon_hooks_.unmap ? horizon_hooks_.unmap(horizon_hooks_.context,
++                                                       guest_address, size)
++                                : true;
++  }
++  bool HorizonProtect(uint32_t guest_address, size_t size, bool writable) {
++    return horizon_hooks_.protect
++               ? horizon_hooks_.protect(horizon_hooks_.context, guest_address,
++                                        size, writable)
++               : true;
++  }
++#endif  // XE_PLATFORM_HORIZON
++
+   // The kernel address with the same contents as a user mode address.
+   uint32_t UserModeKernelAddress(uint32_t user_address) {
+     uint32_t physical_address;
+@@ -893,6 +935,10 @@ class Memory {
+                                          void* context);
+ 
+  private:
++#if XE_PLATFORM_HORIZON
++  bool InitializeHorizon();
++  HorizonMemoryHooks horizon_hooks_{};
++#endif
+ #if XE_PLATFORM_MAC
+   int MapViewsMac(uint8_t* mapping_base);
+ #endif

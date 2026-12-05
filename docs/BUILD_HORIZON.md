@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Six patch files are kept in `patches/`; the script applies them idempotently
+Seven patch files are kept in `patches/`; the script applies them idempotently
 and handles LF/CRLF worktrees.
 
 ### `patches/xenia-edge/0001-horizon-minimal-build.patch`
@@ -134,6 +134,14 @@ and handles LF/CRLF worktrees.
 | `Memory` exposes an optional non-contiguous 4 KiB page table and `TranslateHorizonPage` | Horizon cannot reserve the 4.5 GiB `membase` window; the platform page table resolves guest pages instead |
 | `A64BackendContext` carries the table pointer; `A64Emitter` gains `guest_pt()` and `EmitPageTableLookup` | The JIT can emit `table[guest >> 12] + offset` for every guest access |
 | `EmitGuestMemAccess`/`ComputeGuestHostAddress`/`EmitGuestMemAccessOffset` take the page-table path; saverest inlining and reserved loads use it too | All guest memory sequencing must agree on the mode. The path assumes each mapped range is host-contiguous across 4 KiB pages; cross-range accesses are not split yet. |
+
+### `patches/xenia-edge/0006-horizon-page-table-memory.patch`
+
+| Change | Why |
+| --- | --- |
+| `Memory::SetHorizonMemory` + `InitializeHorizon`; `CommitHostPages`/`ApplyHostProtect` call platform hooks; `TranslateRelative`/`TranslateVirtual` use the table | Makes Edge's heap allocator and loader work without the file mapping or host mprotect |
+| `ThreadState` allocates the PPC context from the heap with one page of headroom | The fixed 0xE0000000-relative host reservation is impossible on Horizon; the A64 backend context still sits immediately before the PPCContext |
+| Null-guard `SetMMIOExceptionRecordingCallback` | The Horizon memory mode has no MMIO handler yet |
 
 ## Failure table (what broke and why)
 

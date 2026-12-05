@@ -85,6 +85,8 @@ apply_patch "$EDGE" \
   "$ROOT/patches/xenia-edge/0004-gcc16-kernel-version.patch"
 apply_patch "$EDGE" \
   "$ROOT/patches/xenia-edge/0005-horizon-guest-page-table.patch"
+apply_patch "$EDGE" \
+  "$ROOT/patches/xenia-edge/0006-horizon-page-table-memory.patch"
 apply_patch "$EDGE/third_party/xbyak_aarch64" \
   "$ROOT/patches/xbyak-aarch64/0001-horizon-port.patch"
 
