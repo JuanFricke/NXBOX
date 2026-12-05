@@ -9,6 +9,7 @@ add_library(nxbox-platform STATIC
   src/fiber_horizon.cc
   src/fiber_switch_arm64.S
   src/filesystem_horizon.cc
+  src/guest_memory_horizon.cc
   src/libc_horizon.cc
   src/mapped_memory_horizon.cc
   src/memory_horizon.cc
@@ -54,6 +55,7 @@ add_subdirectory(threadtest)
 add_subdirectory(jitprobe)
 add_subdirectory(pagetabletest)
 add_subdirectory(aliasprobe)
+add_subdirectory(guestmemtest)
 if(NXBOX_LINK_EDGE)
   add_subdirectory(linktest)
   add_subdirectory(codecachetest)

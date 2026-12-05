@@ -108,18 +108,32 @@ memory. Until measured, assume C for everything.
 
 ## Implementation order
 
-1. Add a Horizon memory backend with a 512 MiB physical pool and a 4 KiB table;
-   start with the PPC test runner's small footprint (64 MiB) as the first
-   target.
-2. Patch the A64 emitter's direct-access and cross-page paths to use the table,
-   and `TranslateVirtual` to match. Force this mode on Horizon instead of
-   `guest_tlbs_active`.
+1. ~~Add a Horizon page table and the physical mirrors.~~ The prototype is in
+   `platform/src/guest_memory_horizon.cc`; next, wire it into Edge's `Memory`
+   and the A64 emitter's direct-access and cross-page paths.
+2. Patch the A64 emitter to use the table, and `TranslateVirtual` to match.
+   Force this mode on Horizon instead of `guest_tlbs_active`.
 3. Probe: back pages at 0x80000000 and the three physical mirrors, write through
    one mirror and read through another, then measure the lookup loop.
 4. Run the PPC test suite under Ryubing, then on hardware (#5).
 
 Until step 1 exists, `Memory::Initialize` still fails on Horizon and the loader
 (M5) cannot start.
+
+## Implementation status
+
+`platform/src/guest_memory_horizon.{h,cc}` is the first piece:
+
+- 1M-entry table (8 MiB), 4 KiB pages, present/writable/MMIO flags.
+- Separate physical and virtual pools; the physical 512 MiB block maps at
+  0xA0000000, 0xC0000000 and 0xE0000000 (the E view starts at physical 0x1000,
+  matching Edge's map_info).
+- `MapRange`/`MapPhysicalRange`/`UnmapRange`/`ProtectRange`/`Translate`.
+- Virtual pages are bump-allocated and not returned to the pool on unmap yet.
+
+`nxbox-guestmemtest` passes under Ryubing: A/C mirror, C+0x1000/E mirror,
+mapped/unmapped translation, read-only protection flags, and unmap. It is not
+wired into `A64Emitter` or Edge's `Memory` yet; that is the next step.
 
 ## Emulator smoke test (Ryubing, not evidence)
 

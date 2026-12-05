@@ -28,6 +28,7 @@ cmake --build build/shell
 | `nxbox-backendtest.nro` | `nxbox/backendtest.log` | `A64Backend` construction + guest trampolines | all `PASS`, `failures: 0`; record trampoline target deltas |
 | `nxbox-pagetabletest.nro` | `nxbox/pagetabletest.log` | non-contiguous guest memory access cost | record direct vs page-table ns/access and the overhead ratio |
 | `nxbox-aliasprobe.nro` | `nxbox/aliasprobe.log` | guest memory aliasing SVCs (#15) | record every `svc*` Result; any `PASS` alias is a major finding |
+| `nxbox-guestmemtest.nro` | `nxbox/guestmemtest.log` | page table + physical mirror prototype | all `PASS`, `failures: 0` |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 

@@ -18,12 +18,14 @@ platform/
   src/exception_handler_horizon.cc no-op fault registration
   src/fiber_horizon.cc    xe::threading::Fiber over a context switch
   src/fiber_switch_arm64.S AAPCS64 callee-saved context switch
+  src/guest_memory_horizon.cc 4 KiB page table + physical/virtual pools
   src/memory_horizon.cc   xe::memory heap allocation/protection/views/JIT
   probe/main.cpp          NRO that exercises the slice and writes a log
   codecachetest/main.cpp  NRO that places and patches code in the cache
   backendtest/main.cpp    NRO that constructs A64Backend and trampolines
   pagetabletest/main.cpp  NRO that measures the page-table access cost (#15)
   aliasprobe/main.cpp     NRO that tries the aliasing SVCs (#15)
+  guestmemtest/main.cpp   NRO for the page-table/mirror prototype
 ```
 
 Build:
@@ -325,8 +327,11 @@ addresses are libnx-chosen and differ per run.
   creates trampolines, but `Initialize(Processor*)` still needs a `Memory`
   implementation. Edge's `Memory::Initialize` reserves a 4.5 GiB file mapping,
   which Horizon cannot represent, and its `guest_tlb` mode still assumes a
-  contiguous host mapping. See [GUEST_MEMORY.md](GUEST_MEMORY.md) for the
-  non-contiguous page-table design and the #15 measurements it needs.
+  contiguous host mapping. A page-table prototype
+  (`platform/src/guest_memory_horizon.cc`) handles allocation, the three
+  physical mirrors and protection; it passes `nxbox-guestmemtest` under
+  Ryubing but is not wired into the A64 emitter or Edge's `Memory` yet. See
+  [GUEST_MEMORY.md](GUEST_MEMORY.md).
 - **Fault handling.** `ExceptionHandler::Install`/`Uninstall` are no-ops and a
   fault terminates the process. There is no resumable user fault handler, so
   MMIO and write-watching must not depend on faults (#15).
