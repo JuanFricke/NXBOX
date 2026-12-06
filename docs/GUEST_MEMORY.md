@@ -155,6 +155,23 @@ resolves the function, and calls it. Under Ryubing `r3 = 0x2a` and all checks
 pass. This is the first translated PPC execution on Horizon, emulator-tested
 only.
 
+The kernel loader slice exposed two more page-table gaps:
+
+- `Memory::HostToGuestVirtual` still assumes the contiguous `virtual_membase_`
+  window and returns 0 for page-table host pointers. `KernelState`'s loaded
+  module list is initialized and appended with explicit guest addresses
+  instead. A reverse lookup over the 1M-entry table is the next piece; it must
+  not run in a hot path.
+- `Memory::SearchAligned` translates `start` and `end` into host pointers and
+  walks between them. When `end` is one past the last mapped page (for example
+  0x82020000 for a one-page XEX at 0x82010000), the host pointer is null and
+  the scan runs past the mapping. `XexModule::Precompile` is skipped in the
+  loader-only build until the scan walks 4 KiB pages through the table.
+
+Neither changes the execution path: the XEX still loads and runs through the
+real `KernelState`/`UserModule` slice (`nxbox-kerneltest`, `r3 = 0x2a`, with
+`Precompile` skipped), emulator-tested under Ryubing.
+
 ## Emulator smoke test (Ryubing, not evidence)
 
 `nxbox-aliasprobe` ran under Ryubing 1.4.0:

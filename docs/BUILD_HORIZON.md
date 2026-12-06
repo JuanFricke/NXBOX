@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Eleven patch files are kept in `patches/` (ten for Edge, one for
+Twelve patch files are kept in `patches/` (eleven for Edge, one for
 xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
 worktrees. It finds the newest already-applied patch from the end of the
 series, so an earlier patch whose context was changed by a later one (0005 by
@@ -170,6 +170,16 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | --- | --- |
 | `Memory::LookupVirtualMappedRange` returns null when no MMIO handler is installed | The constant-propagation pass calls it for constant store addresses; Horizon has no resumable fault handler, so `mmio_handler_` is null and the old code crashed while compiling the first store. |
 
+### `patches/xenia-edge/0011-horizon-kernel-lite.patch`
+
+| Change | Why |
+| --- | --- |
+| Horizon-only `KernelState(Memory*, cpu::Processor*, vfs::VirtualFileSystem*)` under `XENIA_HORIZON_KERNEL_LITE` | The full constructor needs an `Emulator`, XAM, the guest scheduler, SMC and NUI. The loader slice has real memory, processor and VFS but no product Emulator. |
+| Lite constructor/destructor and `InitializeKernelGuestGlobals` create only the guest globals, the module list and the idle/system process blocks | The kernel object trampolines, RTL loader lock and timestamp timer need xboxkrnl/XAM; a no-delete `unique_ptr` alias stops the lite build referencing subsystem destructors it never constructs. |
+| `FinishLoadingUserModule` skips the Emulator patcher, image dump and DLL attach path in lite mode | Those are product/XAM behavior; `LoadContinue` and the module registration are the kernel loader part this slice verifies. |
+| Loaded-module list uses explicit guest pointers; `LoadUserModule` handles an empty module list | `Memory::HostToGuestVirtual` has no page-table reverse mapping yet. The old relative-name path dereferenced `user_modules_.cbegin()` when the first module was loaded. |
+| `XexModule::Precompile` returns early in lite mode; info cache requires `kernel_state_->emulator()` | `FindSaveRest`/`SearchAligned` translates the exclusive end of the image, which can be the first unmapped page in page-table memory. Precompilation is an optimization; the lite loader compiles on demand. |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -189,6 +199,10 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | 13 | `stfs_xbox.h: timegm was not declared` / no `timegm` in newlib | POSIX UTC conversion | declare on Horizon (patch 0008) + supply it in `platform/src/libc_horizon.cc` | fixed |
 | 14 | guest store used `(address >> 12)` after page-table lookup | `w17` scratch collision with the inline MMIO check | use x16/x17 reservation (patch 0009) | fixed |
 | 15 | compile-time crash in `LookupVirtualMappedRange` on the first constant store | null MMIO handler on Horizon | null guard (patch 0010) | fixed |
+| 16 | `KernelState::LoadUserModule` dereferenced `user_modules_.cbegin()` on the first module | the relative-path branch assumed an executable was already loaded | empty-list guard in patch 0011; pass full guest paths | fixed |
+| 17 | null write in `RegisterModule`/`XeInsertTailList` | `HostToGuestVirtual` returns 0 in page-table mode | initialize/append the list with explicit guest pointers (patch 0011) | fixed |
+| 18 | fault in `XexModule::Precompile`/`SearchAligned` | the scan translates the exclusive end address, which can be unmapped in page-table memory | skip precompile in the loader-only build (patch 0011); page-aware scan is next | open |
+| 19 | unresolved `lzxd_*`, `cvars::dump_xex`, `cvars::allow_plugins`, `UserSetting`, `XThread::GetCurrentThreadHandle` in the reduced kernel link | those objects live in emulator/plugin/mspack/thread modules not built yet | loader-only LZX/cvar/XThread stubs plus real `user_data.cc`/`user_settings.cc`; the kernel state/module path itself is real | expected for this slice |
 
 ## What this proves / does not prove
 
@@ -204,6 +218,11 @@ Proven:
 - The multi-instruction PPC suite (`nxbox-ppcsuite`) runs eight functions
   covering ALU, shifts, multiplies, loops, branches, calls, stores/loads and
   rotates; it passes under Ryubing after patches 0009 and 0010.
+- The real `KernelState`/`UserModule` loader path links and runs: `nxbox-kerneltest`
+  loads a generated XEX from `sdmc:\nxbox\test.xex` through the VFS and
+  `KernelState::LoadUserModule`, finds it through the module table, and returns
+  42 in `r3` under Ryubing. XAM, guest threads and xboxkrnl exports are not in
+  this build.
 - deko3d and UAM link for Horizon; `nxbox-gputest` clears and draws a
   DKSH-shaded triangle on a swapchain under Ryubing.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
@@ -229,10 +248,12 @@ Not proven:
    mspack LZX, capstone, zlib-ng (configure step). `fmt` is header-only,
    mbedtls AES/SHA1 is built by `nxbox-mbedtls`, and the xbyak_aarch64 object
    code is built by `platform/` already.
-2. Register the STFS device in `VirtualFileSystem` and replace the kernel/XAM
-   stubs, then bring up the XNA title launcher from the user's own system files.
+2. Grow `nxbox-kernel-lite` into the M5 kernel: xboxkrnl exports, guest thread
+   creation/scheduler, then the XNA title launcher from the user's own system
+   files. Fix `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the
+   page table before enabling precompilation and guest object bodies.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch series is now ten Edge
+   stable, to catch GCC/devkitPro drift. The patch series is now eleven Edge
    patches plus the nested xbyak patch.
 
 ## Reproduction notes

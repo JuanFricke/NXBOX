@@ -65,6 +65,35 @@ add_library(nxbox-vfs STATIC
 target_compile_features(nxbox-vfs PRIVATE cxx_std_20)
 target_link_libraries(nxbox-vfs PUBLIC nxbox-platform)
 
+# Reduced kernel path: the real KernelState/UserModule/XModule/XObject code
+# plus the module table and the XEX loader it drives. XENIA_HORIZON_KERNEL_LITE
+# selects a loader-only KernelState constructor (Memory/Processor/VFS, no
+# Emulator, XAM or guest scheduler). Function sections let the linker drop the
+# full-kernel paths this slice does not use.
+add_library(nxbox-kernel-lite STATIC
+  ${_edge}/src/xenia/kernel/kernel_state.cc
+  ${_edge}/src/xenia/kernel/kernel_module.cc
+  ${_edge}/src/xenia/kernel/user_module.cc
+  ${_edge}/src/xenia/kernel/xmodule.cc
+  ${_edge}/src/xenia/kernel/xobject.cc
+  ${_edge}/src/xenia/kernel/util/native_list.cc
+  ${_edge}/src/xenia/kernel/util/object_table.cc
+  ${_edge}/src/xenia/kernel/xam/user_data.cc
+  ${_edge}/src/xenia/kernel/xam/user_settings.cc
+  ${_edge}/src/xenia/cpu/xex_module.cc
+)
+target_compile_features(nxbox-kernel-lite PRIVATE cxx_std_20)
+target_compile_definitions(nxbox-kernel-lite PUBLIC XENIA_HORIZON_KERNEL_LITE=1)
+target_compile_options(nxbox-kernel-lite PRIVATE
+  -ffunction-sections
+  -fdata-sections
+)
+target_link_libraries(nxbox-kernel-lite PUBLIC
+  nxbox-platform
+  nxbox-vfs
+  nxbox-mbedtls
+)
+
 # The XEX loader needs real AES-CBC and SHA-1. Only the modules in
 # xenia_mbedtls_config.h are built; no TLS, entropy or networking.
 set(_mbedtls "${_edge}/third_party/mbedtls")
@@ -106,6 +135,7 @@ add_subdirectory(memorytest)
 add_subdirectory(ppctest)
 add_subdirectory(ppcsuite)
 add_subdirectory(xextest)
+add_subdirectory(kerneltest)
 add_subdirectory(stfstest)
 add_subdirectory(contenttest)
 add_subdirectory(gputest)

@@ -1,0 +1,295 @@
+diff --git a/src/xenia/cpu/xex_module.cc b/src/xenia/cpu/xex_module.cc
+index a985e22..3d68f13 100644
+--- a/src/xenia/cpu/xex_module.cc
++++ b/src/xenia/cpu/xex_module.cc
+@@ -1428,6 +1428,13 @@ bool XexModule::LoadContinue() {
+ }
+ 
+ void XexModule::Precompile() {
++#ifdef XENIA_HORIZON_KERNEL_LITE
++  // FindSaveRest scans a [start, end) guest range through host-contiguous
++  // pointers. On the Horizon page table the byte just past the image may be
++  // unmapped, so the scan faults. Precompilation is an optimization; the
++  // loader slice compiles functions on demand instead.
++  return;
++#endif
+   if (!has_code()) {
+     return;
+   }
+@@ -1457,8 +1464,9 @@ void XexModule::Precompile() {
+   }
+ 
+   // NXBOX: a loader-only probe may have no KernelState/Emulator yet. The info
+-  // cache is only an optimization; skip it when there is no kernel.
+-  if (kernel_state_) {
++  // cache is only an optimization; skip it when there is no kernel or the
++  // kernel has no Emulator (the Horizon loader-only KernelState).
++  if (kernel_state_ && kernel_state_->emulator()) {
+     info_cache_.Init(this);
+   }
+   // Emulator::CompleteLaunch compiles the executable after plugins patch it.
+diff --git a/src/xenia/kernel/kernel_state.cc b/src/xenia/kernel/kernel_state.cc
+index 6e5b096..02d5147 100644
+--- a/src/xenia/kernel/kernel_state.cc
++++ b/src/xenia/kernel/kernel_state.cc
+@@ -34,10 +34,14 @@
+ #include "xenia/kernel/xmodule.h"
+ #include "xenia/kernel/xnotifylistener.h"
+ #include "xenia/kernel/xobject.h"
++#ifndef XENIA_HORIZON_KERNEL_LITE
+ #include "xenia/kernel/xsocket.h"
++#endif
+ #include "xenia/kernel/xthread.h"
+ #include "xenia/kernel/xtimer.h"
++#ifndef XENIA_HORIZON_KERNEL_LITE
+ #include "xenia/ui/imgui_host_notification.h"
++#endif
+ 
+ #include "third_party/mbedtls/include/mbedtls/sha1.h"
+ 
+@@ -61,6 +65,7 @@ KernelState* shared_kernel_state_ = nullptr;
+ 
+ KernelState* kernel_state() { return shared_kernel_state_; }
+ 
++#if !defined(XENIA_HORIZON_KERNEL_LITE)
+ KernelState::KernelState(Emulator* emulator)
+     : emulator_(emulator),
+       memory_(emulator->memory()),
+@@ -89,8 +94,31 @@ KernelState::KernelState(Emulator* emulator)
+ 
+   xenia_assert(fixed_alloc_worked);
+ }
++#endif  // !XENIA_HORIZON_KERNEL_LITE
++
++#if defined(XE_PLATFORM_HORIZON) && defined(XENIA_HORIZON_KERNEL_LITE)
++KernelState::KernelState(Memory* memory, cpu::Processor* processor,
++                         vfs::VirtualFileSystem* file_system)
++    : emulator_(nullptr),
++      memory_(memory),
++      processor_(processor),
++      file_system_(file_system),
++      dispatch_thread_running_(false),
++      kernel_trampoline_group_(processor->backend()) {
++  assert_null(shared_kernel_state_);
++  shared_kernel_state_ = this;
++  InitializeKernelGuestGlobals();
++  kernel_version_ = KernelVersion(cvars::kernel_build_version);
++}
++#endif
+ 
+ KernelState::~KernelState() {
++#ifdef XENIA_HORIZON_KERNEL_LITE
++  object_table_.Reset();
++  xam_state_.reset();
++  assert_true(shared_kernel_state_ == this);
++  shared_kernel_state_ = nullptr;
++#else
+   // Before anything a timer callback touches goes away.
+   XTimer::CancelAll();
+ 
+@@ -140,6 +168,7 @@ KernelState::~KernelState() {
+ 
+   assert_true(shared_kernel_state_ == this);
+   shared_kernel_state_ = nullptr;
++#endif
+ }
+ 
+ namespace {
+@@ -430,10 +459,13 @@ void KernelState::RegisterModule(XModule* module) {
+   if (ldr_data->in_load_order_links.flink_ptr) {
+     return;
+   }
+-  auto block =
+-      memory_->TranslateVirtual<KernelGuestGlobals*>(kernel_guest_globals_);
+-  util::XeInsertTailList(&block->loaded_modules, &ldr_data->in_load_order_links,
+-                         memory_);
++  // Guest pointers on both ends: the Horizon page table has no host-to-guest
++  // reverse lookup.
++  util::XeInsertTailList(
++      kernel_guest_globals_ + offsetof(KernelGuestGlobals, loaded_modules),
++      module->hmodule_ptr() +
++          offsetof(X_LDR_DATA_TABLE_ENTRY, in_load_order_links),
++      memory_);
+ }
+ 
+ void KernelState::UnregisterModule(XModule* module) {
+@@ -741,13 +773,16 @@ object_ref<UserModule> KernelState::LoadUserModule(
+   auto name = xe::utf8::find_name_from_guest_path(raw_name);
+   std::string path(raw_name);
+   if (name == raw_name) {
+-    if (!executable_module_) {
++    if (executable_module_) {
++      path = xe::utf8::join_guest_paths(
++          xe::utf8::find_base_guest_path(executable_module_->path()), name);
++    } else if (!user_modules_.empty()) {
++      // No executable yet (loader probe): the first loaded module provides the
++      // base directory. An empty list leaves the name as an absolute path
++      // rather than dereferencing cbegin().
+       path = xe::utf8::join_guest_paths(
+           xe::utf8::find_base_guest_path((*user_modules_.cbegin())->path()),
+           name);
+-    } else {
+-      path = xe::utf8::join_guest_paths(
+-          xe::utf8::find_base_guest_path(executable_module_->path()), name);
+     }
+   }
+ 
+@@ -821,6 +856,18 @@ object_ref<UserModule> KernelState::LoadUserModuleFromMemory(
+ 
+ X_RESULT KernelState::FinishLoadingUserModule(
+     const object_ref<UserModule> module, bool call_entry) {
++#ifdef XENIA_HORIZON_KERNEL_LITE
++  // No guest threads, DLL attaches or the Emulator's patcher in the loader
++  // probe yet: continue the image and precompile what the XEX declares.
++  X_RESULT result = module->LoadContinue();
++  if (XFAILED(result)) {
++    return result;
++  }
++  if (module->xex_module()) {
++    module->xex_module()->Precompile();
++  }
++  return result;
++#else
+   // TODO(Gliniak): Apply custom patches here
+   XThread* loader = XThread::GetCurrentThread();
+   X_RESULT result = module->LoadContinue();
+@@ -849,6 +896,7 @@ X_RESULT KernelState::FinishLoadingUserModule(
+     AttachPendingModules(loader, loader->thread_id());
+   }
+   return result;
++#endif
+ }
+ 
+ KernelState::LoaderLockScope::LoaderLockScope(KernelState* kernel_state)
+@@ -993,11 +1041,13 @@ X_RESULT KernelState::ApplyTitleUpdate(
+     if (GetExecutableModule()) {
+       return X_STATUS_UNSUCCESSFUL;
+     }
++#ifndef XENIA_HORIZON_KERNEL_LITE
+     emulator_->display_window()->app_context().CallInUIThread([&]() {
+       new xe::ui::HostNotificationWindow(
+           emulator_->imgui_drawer(), "Warning!",
+           "Title Update signature doesn't match. Skipping its application!", 0);
+     });
++#endif
+     return X_STATUS_SUCCESS;
+   }
+   if (!patch_module) {
+@@ -1167,7 +1217,12 @@ void KernelState::TerminateTitle() {
+     xe::ExitUnattended(EXIT_SUCCESS, "title exited");
+   }
+   xe::FlushLog();
++#if XE_PLATFORM_HORIZON
++  // newlib has no std::quick_exit.
++  std::_Exit(EXIT_SUCCESS);
++#else
+   std::quick_exit(EXIT_SUCCESS);
++#endif
+ }
+ 
+ // Doesn't return when the host UI's handler took the title down.
+@@ -1892,8 +1947,26 @@ void KernelState::InitializeKernelGuestGlobals() {
+   KernelGuestGlobals* block =
+       memory_->TranslateVirtual<KernelGuestGlobals*>(kernel_guest_globals_);
+   memset(block, 0, sizeof(KernelGuestGlobals));
+-  util::XeInitializeListHead(&block->loaded_modules, memory_);
+-
++  // Use the guest address explicitly: HostToGuestVirtual has no reverse
++  // mapping in the Horizon page-table memory mode.
++  util::XeInitializeListHead(
++      &block->loaded_modules,
++      kernel_guest_globals_ + offsetof(KernelGuestGlobals, loaded_modules));
++
++#ifdef XENIA_HORIZON_KERNEL_LITE
++  // The loader probe only needs the module list and the process blocks. The
++  // object-type trampolines, the timestamp timer and the RTL loader lock need
++  // the full xboxkrnl/XAM runtime.
++  auto lite_idle_process =
++      memory_->TranslateVirtual<X_KPROCESS*>(GetIdleProcess());
++  InitializeProcess(lite_idle_process, X_PROCTYPE_IDLE, 0, 0, 0);
++  lite_idle_process->quantum = 0x7F;
++  auto lite_system_process =
++      memory_->TranslateVirtual<X_KPROCESS*>(GetSystemProcess());
++  InitializeProcess(lite_system_process, X_PROCTYPE_SYSTEM, 2, 5, 9);
++  SetProcessTLSVars(lite_system_process, 32, 0, 0);
++  block->background_processors = 0x3C;
++#else
+   title_loader_lock_ =
+       memory_->SystemHeapAlloc(xboxkrnl::xeRtlCriticalSectionSize());
+   xboxkrnl::xeRtlInitializeCriticalSection(
+@@ -2054,6 +2127,7 @@ void KernelState::InitializeKernelGuestGlobals() {
+   timestamp_timer_ = xe::threading::HighResolutionTimer::CreateRepeating(
+       std::chrono::milliseconds(1),
+       [this]() { this->UpdateKeTimestampBundle(); });
++#endif  // XENIA_HORIZON_KERNEL_LITE
+ }
+ 
+ void KernelState::InitializeXbdmCpuCounters() {
+diff --git a/src/xenia/kernel/kernel_state.h b/src/xenia/kernel/kernel_state.h
+index 699d8a5..2f1edce 100644
+--- a/src/xenia/kernel/kernel_state.h
++++ b/src/xenia/kernel/kernel_state.h
+@@ -173,9 +173,33 @@ struct KernelVersion {
+ static_assert(sizeof(KernelVersion) == sizeof(uint64_t),
+               "KernelVersion must stay 8 bytes for the guest copy");
+ 
++#ifdef XENIA_HORIZON_KERNEL_LITE
++// The loader-only KernelState never constructs or owns these subsystems, so
++// their destructors must not be referenced by the lite build.
++template <typename T>
++struct KernelLiteNoDelete {
++  void operator()(T*) const {}
++};
++template <typename T>
++using KernelLitePtr = std::unique_ptr<T, KernelLiteNoDelete<T>>;
++#define XE_KERNEL_STATE_PTR(T) KernelLitePtr<T>
++#else
++#define XE_KERNEL_STATE_PTR(T) std::unique_ptr<T>
++#endif
++
+ class KernelState {
+  public:
++#if !defined(XENIA_HORIZON_KERNEL_LITE)
+   explicit KernelState(Emulator* emulator);
++#endif
++#if defined(XE_PLATFORM_HORIZON) && defined(XENIA_HORIZON_KERNEL_LITE)
++  // Loader-only construction without an Emulator: the caller already owns the
++  // Memory, Processor and VirtualFileSystem. XAM, the guest scheduler, SMC,
++  // NUI and the kernel object trampolines are not created in this mode.
++  KernelState(Memory* memory, cpu::Processor* processor,
++              vfs::VirtualFileSystem* file_system);
++  bool is_horizon_lite() const { return emulator_ == nullptr; }
++#endif
+   ~KernelState();
+ 
+   static KernelState* shared();
+@@ -436,15 +460,15 @@ class KernelState {
+   Memory* memory_;
+   cpu::Processor* processor_;
+   vfs::VirtualFileSystem* file_system_;
+-  std::unique_ptr<xam::XamState> xam_state_;
+-  std::unique_ptr<GuestScheduler> guest_scheduler_;
++  XE_KERNEL_STATE_PTR(xam::XamState) xam_state_;
++  XE_KERNEL_STATE_PTR(GuestScheduler) guest_scheduler_;
+   // Pooled completion events for RunBlockingIo so a request creates no kernel
+   // object.
+   std::mutex io_event_lock_;
+   std::vector<object_ref<XEvent>> idle_io_events_;
+-  std::unique_ptr<SystemManagementController> smc_;
+-  std::unique_ptr<XConfig> xconfig_;
+-  std::unique_ptr<NUIController> nui_;
++  XE_KERNEL_STATE_PTR(SystemManagementController) smc_;
++  XE_KERNEL_STATE_PTR(XConfig) xconfig_;
++  XE_KERNEL_STATE_PTR(NUIController) nui_;
+ 
+   KernelVersion kernel_version_;
+ 
+@@ -507,7 +531,7 @@ class KernelState {
+   void RunProcessorDpcs(uint8_t cpu);
+ 
+   uint32_t ke_timestamp_bundle_ptr_ = 0;
+-  std::unique_ptr<xe::threading::HighResolutionTimer> timestamp_timer_;
++  XE_KERNEL_STATE_PTR(xe::threading::HighResolutionTimer) timestamp_timer_;
+   uint32_t quantum_timer_counter_ = 0;
+   cpu::backend::GuestTrampolineGroup kernel_trampoline_group_;
+   // fixed address referenced by dashboards. Data is currently unknown

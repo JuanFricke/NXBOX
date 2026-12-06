@@ -33,14 +33,17 @@ cmake --build build/shell
 | `nxbox-ppctest.nro` | `nxbox/ppctest.log` | one translated PPC function | all `PASS`, `r3 = 0x2a` |
 | `nxbox-ppcsuite.nro` | `nxbox/ppcsuite.log` | eight PPC functions (ALU, branch, call, load/store, rotate) | all 8 `PASS`, `failures: 0`; needs `sdmc:/nxbox/ppc-suite.xex` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX; real mbedtls AES/SHA1 | all `PASS`, `r3 = 0x2a`, two crypto known answers; needs `sdmc:/nxbox/test.xex` |
+| `nxbox-kerneltest.nro` | `nxbox/kerneltest.log` | real `KernelState`/`UserModule` load a XEX through the VFS and module table | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-contenttest.nro` | `nxbox/contenttest.log` | finds a GOD package and parses `GameInfo.bin` | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/content/<TitleID>/00000002/<hash>` |
 | `nxbox-gputest.nro` | `nxbox/gputest.log` | deko3d device/swapchain + UAM/DKSH triangle | all `PASS`, `failures: 0`; record the 60-frame time and GPU clocks |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 
-`nxbox-xextest` also needs its test title: run `python3 tools/make-test-xex.py`
-and copy `build/test.xex` to `sdmc:/nxbox/test.xex`.
+`nxbox-xextest` and `nxbox-kerneltest` also need the same test title: run
+`python3 tools/make-test-xex.py` and copy `build/test.xex` to
+`sdmc:/nxbox/test.xex`. The kernel probe resolves the guest path
+`sdmc:\nxbox\test.xex` through a `HostPathDevice` mounted at `sdmc:`.
 
 `nxbox-ppcsuite` needs the suite title: run `python3 tools/make-ppc-suite.py`
 and copy `build/ppc-suite.xex` to `sdmc:/nxbox/ppc-suite.xex`.

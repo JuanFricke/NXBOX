@@ -33,6 +33,7 @@ platform/
   ppctest/main.cpp        NRO that executes one translated PPC function
   ppcsuite/main.cpp       NRO that runs the multi-instruction PPC suite
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
+  kerneltest/main.cpp     NRO that loads a XEX through real KernelState/UserModule
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
   contenttest/main.cpp    NRO that finds a GOD package and parses GameInfo.bin
   gputest/main.cpp        NRO that clears/presents frames through deko3d
@@ -620,6 +621,79 @@ the deko3d toolchain, swapchain, UAM/DKSH shader build, shader binding and draw
 path compile and run. It does not yet prove a Xenos shader translator or frame
 pacing on a real GPU.
 
+## Slice 15: real KernelState/UserModule loader path
+
+`nxbox-kerneltest` is the first slice that does not stub the kernel. It uses
+Edge's real `KernelState`, `UserModule`, `XModule`, `XObject`, the object table,
+`native_list`, `XexModule` and the user-settings/data objects it needs, built as
+`nxbox-kernel-lite`. The library compiles with `-ffunction-sections` and links
+with `--gc-sections`, so unreachable full-kernel code does not pull XAM, the
+guest scheduler, xboxkrnl or the UI into the NRO.
+
+The probe:
+
+1. Builds the page-table `Memory`, `A64Backend` and `Processor` as before.
+2. Mounts `sdmc:` with `HostPathDevice` and resolves
+   `sdmc:\nxbox\test.xex` through `VirtualFileSystem`.
+3. Constructs the real `KernelState` with the Horizon loader-only constructor
+   `KernelState(Memory*, cpu::Processor*, vfs::VirtualFileSystem*)`.
+4. Calls `KernelState::LoadUserModule`, checks the returned `UserModule` owns a
+   real `XexModule`, and calls `FinishLoadingUserModule`.
+5. Resolves the entry through `GetUserModuleForAddress`/`GetModule`, then calls
+   `ResolveFunction(0x82010000)` and the compiled function.
+
+Under Ryubing:
+
+```
+PASS real KernelState constructed
+PASS KernelState is the shared kernel
+PASS KernelState::LoadUserModule
+PASS UserModule owns a real XexModule
+PASS XEX marked loaded
+base=0x82000000 image_size=0x20000 entry=0x00000000
+PASS KernelState::FinishLoadingUserModule
+PASS entry point is 0x82010000
+PASS module table resolves the entry address
+PASS module table contains test.xex
+PASS GetModule resolves test.xex
+PASS ResolveFunction(0x82010000)
+r3 = 0x2a
+PASS kernel-loaded entry returned 42 in r3
+failures: 0
+```
+
+`entry=0` before `FinishLoadingUserModule` is expected: `XexModule::Load` only
+parses the headers and image; `LoadContinue` caches the entry point.
+
+### What the lite constructor skips
+
+Patch 0011 adds the Horizon-only constructor and treats `emulator_ == nullptr`
+as loader-only:
+
+- It allocates `KernelGuestGlobals`, initializes the loaded-module list and the
+  idle/system `X_KPROCESS` blocks, and does not create XAM, `GuestScheduler`,
+  SMC, NUI, the kernel object trampolines or the timestamp timer.
+- Subsystem members are type-erased with a no-delete `unique_ptr` in this build,
+  so their destructors are not referenced. The lite kernel never constructs
+  them.
+- `FinishLoadingUserModule` skips the `Emulator` patcher, image dump and DLL
+  attach path.
+- `XexModule::Precompile` returns early in this build. Its `FindSaveRest` scan
+  translates `end_address`, which is one past the last mapped page of a small
+  XEX in page-table memory; the full implementation needs a page-aware scan.
+  Functions are compiled on demand instead.
+- The module list uses explicit guest pointers rather than
+  `HostToGuestVirtual`. The page-table `Memory` mode has no host-to-guest
+  reverse mapping yet.
+- `XThread::GetCurrentThreadHandle` is a loader-only stub returning 0, and the
+  `dump_xex`/`allow_plugins` cvars are defined locally because the emulator and
+  plugin loader are not built. mspack LZX is still a stub; the test XEX is
+  uncompressed.
+
+These are real loader-path limitations, not test fakes: the `KernelState`,
+`UserModule`, `XexModule` and module table are Edge's implementations. Guest
+threads, XAM, xboxkrnl exports and the launcher are still missing.
+
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
@@ -643,9 +717,11 @@ pacing on a real GPU.
   MMIO and write-watching must not depend on faults (#15).
 - **Capstone.** Debug disassembly is stubbed out; the real library is needed
   before JIT machine-code dumps are useful.
-- **The kernel/emulator chain (M5)** around the real `XexModule`, which loads
-  and runs on its own (slice 8) but still needs `KernelState`, `UserModule` and
-  the export/module tables. The GCC 16 union fix is already in patch 0004.
+- **The full kernel/emulator chain (M5).** The reduced loader path now uses the
+  real `KernelState`/`UserModule`/module table (slice 15), but there is no
+  `Emulator`, XAM, xboxkrnl export table, guest thread creation, scheduler or
+  GPU. A title that imports xboxkrnl functions still needs those modules; the
+  GCC 16 union fix is already in patch 0004.
 - **Kernel ContentManager and XNA runtime.** The VFS mount table now resolves
   `\Device\Content\...` and host paths, but `ContentManager` is not wired to a
   `KernelState`, the launch record is not passed to XAM, and managed XNA
@@ -682,13 +758,20 @@ pacing on a real GPU.
 1. Wire `ContentManager`/`IndieGamePackagePath` to the VFS mount table and
    pass the 0x34 launch record to XAM. The device and guest paths are already
    proven; this is the kernel-side content lookup.
-2. The real kernel/XAM chain (M5): `KernelState`, `UserModule`, the XNA title
-   launcher, and the managed-executable path. `user_module.cc` still returns
-   `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic. The launcher comes from
-   the user's own `sysext` files, not from this repository.
-3. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
+2. Grow the kernel slice: compile `xboxkrnl` exports, create a guest main thread
+   and scheduler entry, and replace the XThread/threading stubs. Then add the
+   XNA title launcher and the managed-executable path. `user_module.cc` still
+   returns `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic. The launcher
+   comes from the user's own `sysext` files, not from this repository.
+3. Fix `XexModule::Precompile`/`Memory::SearchAligned` for the page table so
+   save/rest discovery and function precompilation work across an image whose
+   last byte is at the end of a mapped range. The loader slice skips it.
+4. Implement `Memory::HostToGuestVirtual` for the page-table mode (reverse
+   lookup), needed by guest object bodies and other host-to-guest paths. The
+   module list currently avoids it with explicit guest pointers.
+5. File mappings (`CreateFileMappingHandle`/`MapFileView`) once #15 decides
    between aliasing candidates and a software TLB. The honest current answer is
    "one view, no aliasing".
-4. deko3d GPU backend and the Xenos shader path for the XNA D3D9 calls.
+6. deko3d GPU backend and the Xenos shader path for the XNA D3D9 calls.
    `XexModule` itself now loads through the page-table backend (slice 8); the
    remaining kernel symbols are what keep it out of the archive.
