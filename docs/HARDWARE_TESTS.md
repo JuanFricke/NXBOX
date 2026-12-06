@@ -34,6 +34,7 @@ cmake --build build/shell
 | `nxbox-ppcsuite.nro` | `nxbox/ppcsuite.log` | eight PPC functions (ALU, branch, call, load/store, rotate) | all 8 `PASS`, `failures: 0`; needs `sdmc:/nxbox/ppc-suite.xex` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX; real mbedtls AES/SHA1 | all `PASS`, `r3 = 0x2a`, two crypto known answers; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-kerneltest.nro` | `nxbox/kerneltest.log` | real `KernelState`/`UserModule` load a XEX through the VFS and module table | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `sdmc:/nxbox/test.xex` |
+| `nxbox-launchertest.nro` | `nxbox/launchertest.log` | real `ContentManager` mounts a GOD package; 0x34 launch record; sysext manifest lookup | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `test.xex` and the staged content layout below |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-contenttest.nro` | `nxbox/contenttest.log` | finds a GOD package and parses `GameInfo.bin` | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/content/<TitleID>/00000002/<hash>` |
 | `nxbox-gputest.nro` | `nxbox/gputest.log` | deko3d device/swapchain + UAM/DKSH triangle | all `PASS`, `failures: 0`; record the 60-frame time and GPU clocks |
@@ -55,6 +56,23 @@ to `sdmc:/nxbox/package`. It contains game data and must never be committed.
 `nxbox-contenttest` expects the same payload in the real GOD layout, at
 `sdmc:/nxbox/content/<TitleID>/00000002/<hash>`. It discovers the file by its
 XContent magic instead of a fixed name.
+
+`nxbox-launchertest` uses the standard Xenia content-root layout for the XNA
+title launcher's installed content:
+
+```
+sdmc:/nxbox/content/0000000000000000/584E07D2/00000002/
+  4385C4E12BC17EA304939F3C11A4C2923C5F9F6658
+```
+
+Stage the user's own GOD payload there; the probe reads it and never copies or
+commits it. The probe creates its own synthetic `sdmc:/nxbox/sysext-fixture`
+(`system.manifest` and `00000001/xna_titlelauncher.xex` built from
+`test.xex`) so the manifest/VFS/loader path can be tested without console
+system files, and mounts that fixture at
+`\Device\Harddisk0\SystemExtPartition`. It never writes to a real sysext
+folder. Do not put real sysext files in the repository; copy them only to the
+SD card when testing the real launcher later.
 
 ## Recording results
 

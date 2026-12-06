@@ -65,11 +65,12 @@ add_library(nxbox-vfs STATIC
 target_compile_features(nxbox-vfs PRIVATE cxx_std_20)
 target_link_libraries(nxbox-vfs PUBLIC nxbox-platform)
 
-# Reduced kernel path: the real KernelState/UserModule/XModule/XObject code
-# plus the module table and the XEX loader it drives. XENIA_HORIZON_KERNEL_LITE
-# selects a loader-only KernelState constructor (Memory/Processor/VFS, no
-# Emulator, XAM or guest scheduler). Function sections let the linker drop the
-# full-kernel paths this slice does not use.
+# Reduced kernel path: the real KernelState/UserModule/XModule/XObject code,
+# the module table and XEX loader, plus ContentManager/system.manifest for the
+# content-to-launcher slice. XENIA_HORIZON_KERNEL_LITE selects a loader-only
+# KernelState constructor (Memory/Processor/VFS, no Emulator, XAM or guest
+# scheduler) and keeps ContentManager off the UI game library. Function
+# sections let the linker drop the full-kernel paths these slices do not use.
 add_library(nxbox-kernel-lite STATIC
   ${_edge}/src/xenia/kernel/kernel_state.cc
   ${_edge}/src/xenia/kernel/kernel_module.cc
@@ -78,6 +79,8 @@ add_library(nxbox-kernel-lite STATIC
   ${_edge}/src/xenia/kernel/xobject.cc
   ${_edge}/src/xenia/kernel/util/native_list.cc
   ${_edge}/src/xenia/kernel/util/object_table.cc
+  ${_edge}/src/xenia/kernel/xam/content_manager.cc
+  ${_edge}/src/xenia/kernel/xam/system_manifest.cc
   ${_edge}/src/xenia/kernel/xam/user_data.cc
   ${_edge}/src/xenia/kernel/xam/user_settings.cc
   ${_edge}/src/xenia/cpu/xex_module.cc
@@ -136,6 +139,7 @@ add_subdirectory(ppctest)
 add_subdirectory(ppcsuite)
 add_subdirectory(xextest)
 add_subdirectory(kerneltest)
+add_subdirectory(launchertest)
 add_subdirectory(stfstest)
 add_subdirectory(contenttest)
 add_subdirectory(gputest)

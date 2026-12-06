@@ -1,0 +1,26 @@
+diff --git a/src/xenia/kernel/xam/content_manager.cc b/src/xenia/kernel/xam/content_manager.cc
+index 9ea07a2..cf91d19 100644
+--- a/src/xenia/kernel/xam/content_manager.cc
++++ b/src/xenia/kernel/xam/content_manager.cc
+@@ -245,6 +245,13 @@ std::string ContentManager::LibraryContentFileName(uint32_t title_id,
+ 
+ static std::optional<Emulator::LibraryTitle> FindLibraryTitle(
+     Emulator* emulator, const XCONTENT_AGGREGATE_DATA& data) {
++#ifdef XENIA_HORIZON_KERNEL_LITE
++  // The loader-only kernel has no Emulator/UI game library. Content still
++  // resolves from the content root, which is what installed packages use.
++  (void)emulator;
++  (void)data;
++  return std::nullopt;
++#else
+   const std::string file_name = data.file_name();
+   if (data.device_id != static_cast<uint32_t>(DummyDeviceId::HDD) ||
+       file_name.size() != kLibraryFileNamePrefix.size() + 16 ||
+@@ -286,6 +293,7 @@ static std::optional<Emulator::LibraryTitle> FindLibraryTitle(
+     }
+   }
+   return std::nullopt;
++#endif  // XENIA_HORIZON_KERNEL_LITE
+ }
+ 
+ X_RESULT ContentManager::ResolvePackagePath(const uint64_t xuid,

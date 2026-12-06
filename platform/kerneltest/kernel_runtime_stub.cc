@@ -10,6 +10,7 @@
 
 DEFINE_bool(dump_xex, false, "Loader probe stub.", "Kernel");
 DEFINE_bool(allow_plugins, false, "Loader probe stub.", "General");
+DEFINE_int32(license_mask, 0, "Loader probe stub.", "Content");
 
 namespace xe {
 namespace kernel {

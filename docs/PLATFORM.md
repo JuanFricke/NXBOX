@@ -34,6 +34,7 @@ platform/
   ppcsuite/main.cpp       NRO that runs the multi-instruction PPC suite
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
   kerneltest/main.cpp     NRO that loads a XEX through real KernelState/UserModule
+  launchertest/main.cpp   NRO for ContentManager, launch data and sysext lookup
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
   contenttest/main.cpp    NRO that finds a GOD package and parses GameInfo.bin
   gputest/main.cpp        NRO that clears/presents frames through deko3d
@@ -694,6 +695,71 @@ These are real loader-path limitations, not test fakes: the `KernelState`,
 `UserModule`, `XexModule` and module table are Edge's implementations. Guest
 threads, XAM, xboxkrnl exports and the launcher are still missing.
 
+## Slice 16: ContentManager, launch record and sysext lookup
+
+`nxbox-kernel-lite` now also builds Edge's real `content_manager.cc` and
+`system_manifest.cc`. `nxbox-launchertest` covers the content-to-launcher
+bridge that the XNA path needs:
+
+1. It mounts `sdmc:` and a read-only host directory at
+   `\Device\Harddisk0\SystemExtPartition` through the same `VirtualFileSystem`.
+   The fixture lives in `sdmc:/nxbox/sysext-fixture`, not in a real `sysext`
+   folder, so the probe cannot overwrite the user's system files.
+2. It writes a synthetic `system.manifest` and a synthetic
+   `00000001\xna_titlelauncher.xex` (the generated test XEX). This is a
+   fixture, not the user's launcher; the probe never copies or commits sysext.
+3. `FindSystemExtFile("xna_titlelauncher.xex")` reads the manifest through VFS
+   and returns `\Device\Harddisk0\SystemExtPartition\00000001\xna_titlelauncher.xex`.
+   The path resolves through VFS, is checked for the XEX2 magic, and is loaded
+   and executed through `KernelState::LoadUserModule` (`r3 = 0x2a`).
+4. The real `ContentManager` is constructed against the standard XUID content
+   root, lists the staged GOD package, and returns its hash file name.
+5. `MakeIndieGameLaunchData` builds the 0x34-byte record; its magic and file
+   name are checked, and `IndieGameLaunchFileName` round-trips the same name.
+6. `ContentManager::IndieGamePackagePath` finds that package, and
+   `ContentManager::ResolvePackage("GAME", ...)` mounts it as an STFS device.
+   `GAME:\GameInfo.xml` and `GAME:\584E07D1\IMAK3Z0MB1EGAEM.exe` then resolve
+   and read through the VFS mount.
+
+Under Ryubing:
+
+```
+launcher path=\Device\Harddisk0\SystemExtPartition\00000001\xna_titlelauncher.xex
+PASS resolve xna_titlelauncher.xex through system.manifest
+PASS launcher resolves through VFS
+PASS resolved launcher is a XEX
+PASS KernelState::LoadUserModule(launcher)
+r3 = 0x2a
+PASS ContentManager finds the staged GOD package
+package=4385C4E12BC17EA304939F3C11A4C2923C5F9F6658
+PASS launch record is 0x34 bytes
+PASS launch record round-trips the package file name
+PASS ContentManager mounts the package
+PASS GAME: resolves through the VFS mount
+PASS GameInfo.xml is UTF-16 with a BOM
+PASS managed executable is a PE image
+failures: 0
+```
+
+The content root is staged *outside* the probe:
+
+```
+sdmc:/nxbox/content/0000000000000000/584E07D2/00000002/
+  4385C4E12BC17EA304939F3C11A4C2923C5F9F6658
+```
+
+`0000000000000000` is XUID 0, `584E07D2` is the XNA title launcher's title ID
+(`kXN_2002`), `00000002` is marketplace content, and the file name is the GOD
+package hash. The probe reads but never creates or copies the package. Patch
+0012 makes `FindLibraryTitle` return nothing in the `XENIA_HORIZON_KERNEL_LITE`
+build, so `ContentManager` resolves from the content root without an
+`Emulator`/UI game library.
+
+What this still does not prove: the real `xna_titlelauncher.xex` loading, XAM
+exports (`XamLoaderGetLaunchData`), the managed XNA executable path, guest
+threads, or a GPU backend. The sysext fixture only proves the mount, manifest
+lookup and kernel load path.
+
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
@@ -722,12 +788,13 @@ threads, XAM, xboxkrnl exports and the launcher are still missing.
   `Emulator`, XAM, xboxkrnl export table, guest thread creation, scheduler or
   GPU. A title that imports xboxkrnl functions still needs those modules; the
   GCC 16 union fix is already in patch 0004.
-- **Kernel ContentManager and XNA runtime.** The VFS mount table now resolves
-  `\Device\Content\...` and host paths, but `ContentManager` is not wired to a
-  `KernelState`, the launch record is not passed to XAM, and managed XNA
-  executables are still `X_STATUS_NOT_IMPLEMENTED` in `user_module.cc`. The
-  XBLIG title additionally needs `xna_titlelauncher.xex` from the console's
-  system files.
+- **XAM launch handoff and the XNA runtime.** `ContentManager` now mounts a
+  package through the VFS and the 0x34 launch record round-trips to the package
+  (slice 16), but there is no `XamModule` to receive `loader_data`, no
+  `XamLoaderGetLaunchData` export, and managed XNA executables are still
+  `X_STATUS_NOT_IMPLEMENTED` in `user_module.cc`. The sysext manifest lookup is
+  proven with a synthetic launcher; the user's real `xna_titlelauncher.xex` and
+  XAM/xboxkrnl modules are still required.
 
 ## Findings
 
@@ -755,14 +822,14 @@ threads, XAM, xboxkrnl exports and the launcher are still missing.
 
 ## Next slices
 
-1. Wire `ContentManager`/`IndieGamePackagePath` to the VFS mount table and
-   pass the 0x34 launch record to XAM. The device and guest paths are already
-   proven; this is the kernel-side content lookup.
+1. Pass the 0x34 launch record to a reduced XAM launch-data surface
+   (`XamLoaderGetLaunchData`) and load the user's real `xna_titlelauncher.xex`
+   from their sysext mount. The content lookup and sysext path are proven; the
+   missing piece is the XAM module and its exports.
 2. Grow the kernel slice: compile `xboxkrnl` exports, create a guest main thread
    and scheduler entry, and replace the XThread/threading stubs. Then add the
-   XNA title launcher and the managed-executable path. `user_module.cc` still
-   returns `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic. The launcher
-   comes from the user's own `sysext` files, not from this repository.
+   managed-executable path. `user_module.cc` still returns
+   `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic.
 3. Fix `XexModule::Precompile`/`Memory::SearchAligned` for the page table so
    save/rest discovery and function precompilation work across an image whose
    last byte is at the end of a mapped range. The loader slice skips it.

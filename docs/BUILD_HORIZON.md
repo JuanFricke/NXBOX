@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Twelve patch files are kept in `patches/` (eleven for Edge, one for
+Thirteen patch files are kept in `patches/` (twelve for Edge, one for
 xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
 worktrees. It finds the newest already-applied patch from the end of the
 series, so an earlier patch whose context was changed by a later one (0005 by
@@ -180,6 +180,12 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | Loaded-module list uses explicit guest pointers; `LoadUserModule` handles an empty module list | `Memory::HostToGuestVirtual` has no page-table reverse mapping yet. The old relative-name path dereferenced `user_modules_.cbegin()` when the first module was loaded. |
 | `XexModule::Precompile` returns early in lite mode; info cache requires `kernel_state_->emulator()` | `FindSaveRest`/`SearchAligned` translates the exclusive end of the image, which can be the first unmapped page in page-table memory. Precompilation is an optimization; the lite loader compiles on demand. |
 
+### `patches/xenia-edge/0012-horizon-content-manager-lite.patch`
+
+| Change | Why |
+| --- | --- |
+| `FindLibraryTitle` returns nothing in the `XENIA_HORIZON_KERNEL_LITE` build | `ContentManager` otherwise reaches `Emulator::LibraryTitles()` and `indie_package()` for game-library records. The loader-only kernel has no `Emulator`; installed packages resolve from the content root instead. |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -203,6 +209,7 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | 17 | null write in `RegisterModule`/`XeInsertTailList` | `HostToGuestVirtual` returns 0 in page-table mode | initialize/append the list with explicit guest pointers (patch 0011) | fixed |
 | 18 | fault in `XexModule::Precompile`/`SearchAligned` | the scan translates the exclusive end address, which can be unmapped in page-table memory | skip precompile in the loader-only build (patch 0011); page-aware scan is next | open |
 | 19 | unresolved `lzxd_*`, `cvars::dump_xex`, `cvars::allow_plugins`, `UserSetting`, `XThread::GetCurrentThreadHandle` in the reduced kernel link | those objects live in emulator/plugin/mspack/thread modules not built yet | loader-only LZX/cvar/XThread stubs plus real `user_data.cc`/`user_settings.cc`; the kernel state/module path itself is real | expected for this slice |
+| 20 | `ContentManager::FindLibraryTitle` dereferenced a null `Emulator` when resolving a package | the game-library lookup assumes the full product; the lite kernel has no UI/library | return nothing in the lite build (patch 0012); content-root packages still resolve | fixed |
 
 ## What this proves / does not prove
 
@@ -223,6 +230,12 @@ Proven:
   `KernelState::LoadUserModule`, finds it through the module table, and returns
   42 in `r3` under Ryubing. XAM, guest threads and xboxkrnl exports are not in
   this build.
+- `nxbox-launchertest` builds the real `ContentManager` and `system_manifest`
+  code: it mounts the staged GOD package as `GAME:`, resolves `GameInfo.xml`
+  and the managed `.exe` through the VFS, round-trips the 0x34 launch record,
+  and resolves/loads a synthetic `xna_titlelauncher.xex` through a read-only
+  sysext host mount. All checks pass under Ryubing. The real launcher, XAM
+  launch-data export and managed runtime are still missing.
 - deko3d and UAM link for Horizon; `nxbox-gputest` clears and draws a
   DKSH-shaded triangle on a swapchain under Ryubing.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
@@ -249,11 +262,12 @@ Not proven:
    mbedtls AES/SHA1 is built by `nxbox-mbedtls`, and the xbyak_aarch64 object
    code is built by `platform/` already.
 2. Grow `nxbox-kernel-lite` into the M5 kernel: xboxkrnl exports, guest thread
-   creation/scheduler, then the XNA title launcher from the user's own system
-   files. Fix `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the
-   page table before enabling precompilation and guest object bodies.
+   creation/scheduler, and a reduced XAM launch-data surface so the real
+   `xna_titlelauncher.xex` can load from the user's sysext files. Fix
+   `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the page table
+   before enabling precompilation and guest object bodies.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch series is now eleven Edge
+   stable, to catch GCC/devkitPro drift. The patch series is now twelve Edge
    patches plus the nested xbyak patch.
 
 ## Reproduction notes
