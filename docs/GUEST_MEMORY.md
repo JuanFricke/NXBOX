@@ -198,7 +198,27 @@ bias). After the fix, `nxbox-ppcsuite` (eight functions), `nxbox-xextest`,
 under Ryubing. This is emulator-tested only and needs the hardware run
 (#5/#15).
 
-## Emulator smoke test (Ryubing, not evidence)
+### Kernel helper translation (slice 18)
+
+The real XThread path exposed a third page-table hole: kernel helpers call
+`PPCContext::TranslateVirtual`, which still computed `virtual_membase + guest`
+(the null contiguous window) and returned the guest address as a host pointer.
+The first failure was the title-process thread list write at 0x3000018C.
+
+Patch 0015 adds `PPCContext::horizon_page_table`, set by `ThreadState` from
+`Memory::horizon_page_table()`. When non-null, `TranslateVirtual` resolves the
+4 KiB entry, checks the present bit, and returns `host_page_base + offset`.
+`KernelState::InitializeProcess` also computes the idle/title/system process
+guest addresses from the `KernelGuestGlobals` block instead of trusting the
+legacy `HostToGuestVirtual` subtraction. `XThread::InitializeGuestObject` uses
+the known KTHREAD guest address for its wait-timer links.
+
+`Memory::HostToGuestVirtual` and `PPCContext::HostToGuestVirtual` still have no
+general page-table reverse lookup. The launched thread and its process list do
+not need one; object bodies, APCs and DLL notifications still do, and the
+module list continues to use explicit guest pointers.
+
+
 
 `nxbox-aliasprobe` ran under Ryubing 1.4.0:
 

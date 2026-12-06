@@ -33,7 +33,7 @@ cmake --build build/shell
 | `nxbox-ppctest.nro` | `nxbox/ppctest.log` | one translated PPC function | all `PASS`, `r3 = 0x2a` |
 | `nxbox-ppcsuite.nro` | `nxbox/ppcsuite.log` | eight PPC functions (ALU, branch, call, load/store, rotate) | all 8 `PASS`, `failures: 0`; needs `sdmc:/nxbox/ppc-suite.xex` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX; real mbedtls AES/SHA1 | all `PASS`, `r3 = 0x2a`, two crypto known answers; needs `sdmc:/nxbox/test.xex` |
-| `nxbox-kerneltest.nro` | `nxbox/kerneltest.log` | real `KernelState`/`UserModule` load a XEX through the VFS and module table | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `sdmc:/nxbox/test.xex` |
+| `nxbox-kerneltest.nro` | `nxbox/kerneltest.log` | real `KernelState`/`UserModule` load and launch a XEX through `KernelState::LaunchModule` on a real `XThread` | all `PASS`, marker `0x2a`, `r3 = 0x2a`, `failures: 0`; needs `sdmc:/nxbox/thread-test.xex` |
 | `nxbox-launchertest.nro` | `nxbox/launchertest.log` | real `ContentManager` mounts a GOD package; 0x34 launch record; sysext manifest lookup | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `test.xex` and the staged content layout below |
 | `nxbox-xamlaunchtest.nro` | `nxbox/xamlaunchtest.log` | guest XEX imports the XAM launch-data exports and receives the 0x34 record | all `PASS`, `r3 = 0xcafebabe`, `failures: 0`; needs `sdmc:/nxbox/launch-data.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
@@ -42,10 +42,12 @@ cmake --build build/shell
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 
-`nxbox-xextest` and `nxbox-kerneltest` also need the same test title: run
+`nxbox-xextest` needs the same test title: run
 `python3 tools/make-test-xex.py` and copy `build/test.xex` to
-`sdmc:/nxbox/test.xex`. The kernel probe resolves the guest path
-`sdmc:\nxbox\test.xex` through a `HostPathDevice` mounted at `sdmc:`.
+`sdmc:/nxbox/test.xex`. `nxbox-kerneltest` uses the guest-thread title instead:
+run `python3 tools/make-thread-xex.py` and copy `build/thread-test.xex` to
+`sdmc:/nxbox/thread-test.xex`. The kernel probe resolves the guest path
+through a `HostPathDevice` mounted at `sdmc:`.
 
 `nxbox-ppcsuite` needs the suite title: run `python3 tools/make-ppc-suite.py`
 and copy `build/ppc-suite.xex` to `sdmc:/nxbox/ppc-suite.xex`.

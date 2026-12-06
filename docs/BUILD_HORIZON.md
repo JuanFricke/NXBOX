@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Fifteen patch files are kept in `patches/` (fourteen for Edge, one for
+Sixteen patch files are kept in `patches/` (fifteen for Edge, one for
 xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
 worktrees. It finds the newest already-applied patch from the end of the
 series, so an earlier patch whose context was changed by a later one (0005 by
@@ -198,6 +198,17 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | --- | --- |
 | `KernelModule` uses `kernel_state->memory()`/`processor()`/`processor()->export_resolver()` in the lite build | The reduced `xam.xex` launch-data module needs the real kernel module/trampoline path, but the full constructor dereferences the missing `Emulator`. Non-lite builds keep the original path. |
 
+### `patches/xenia-edge/0015-horizon-guest-thread-lite.patch`
+
+| Change | Why |
+| --- | --- |
+| `XThread` runs the lite thread on a real host thread, not a GuestScheduler fiber; `Resume` starts it and `Exit` returns to the host wrapper after recording the KTHREAD exit | The first real guest thread must be Edge's `XThread`, but the scheduler, preemption and APC machinery are not in the reduced kernel yet. Returning to the wrapper lets the Horizon thread signal completion instead of leaving `finished_` unset. |
+| Lite stack allocation uses the 0x30000000-0x38000000 heap region; `FreeStack` releases it through the heap | `MmCreateKernelStack`/`MmDeleteKernelStack` live in the unbuilt xboxkrnl module |
+| `InitializeGuestObject` uses the known KTHREAD guest address and links the process thread list without a spinlock | Page-table memory has no host-to-guest reverse lookup; one thread has no lock contention |
+| `PPCContext` carries `horizon_page_table`; `TranslateVirtual` resolves through it | Kernel helpers used `virtual_membase + guest`, which dereferenced the guest address as a host pointer in page-table mode. The first failure was the title-process thread list write. |
+| `KernelState::LaunchModule`/`SetExecutableModule`/`OnThreadExecute`/`OnThreadExit` skip XAM, boot animation, dispatch worker and DLL attach in lite mode | Those paths need the full kernel/XAM/APC surface; the real `XThread` launch does not |
+| `KernelState::InitializeProcess` derives idle/title/system process guest addresses from `KernelGuestGlobals` | `HostToGuestVirtual` has no page-table reverse mapping and the legacy subtraction of the null membase returns a bogus low 32-bit host address |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -223,6 +234,7 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | 19 | unresolved `lzxd_*`, `cvars::dump_xex`, `cvars::allow_plugins`, `UserSetting`, `XThread::GetCurrentThreadHandle` in the reduced kernel link | those objects live in emulator/plugin/mspack/thread modules not built yet | loader-only LZX/cvar/XThread stubs plus real `user_data.cc`/`user_settings.cc`; the kernel state/module path itself is real | expected for this slice |
 | 20 | `ContentManager::FindLibraryTitle` dereferenced a null `Emulator` when resolving a package | the game-library lookup assumes the full product; the lite kernel has no UI/library | return nothing in the lite build (patch 0012); content-root packages still resolve | fixed |
 | 21 | guest loads from a host-written page returned zero; store/load round-trips still passed | `EmitPageTableLookup` left the host page base in `x16`, but access sites add the full guest address | subtract `address & ~0xFFF` to form the page bias (patch 0013); all PPC/loader/content probes re-run green | fixed |
+| 22 | title-process thread list write faulted at 0x3000018C during `LaunchModule` | `PPCContext::TranslateVirtual` still used the null contiguous membase, so kernel helpers treated a guest address as a host pointer | carry `horizon_page_table` in `PPCContext` (patch 0015); `InitializeProcess` derives global-block process addresses directly | fixed |
 
 ## What this proves / does not prove
 
@@ -239,10 +251,13 @@ Proven:
   covering ALU, shifts, multiplies, loops, branches, calls, stores/loads and
   rotates; it passes under Ryubing after patches 0009 and 0010.
 - The real `KernelState`/`UserModule` loader path links and runs: `nxbox-kerneltest`
-  loads a generated XEX from `sdmc:\nxbox\test.xex` through the VFS and
-  `KernelState::LoadUserModule`, finds it through the module table, and returns
-  42 in `r3` under Ryubing. XAM, guest threads and xboxkrnl exports are not in
-  this build.
+  loads a generated XEX from `sdmc:\nxbox\thread-test.xex` through the VFS,
+  `KernelState::LoadUserModule` and `FinishLoadingUserModule`, then launches it
+  through `KernelState::LaunchModule` on a real `XThread`. The guest entry writes
+  marker 42, returns 42 in `r3`, and the thread reaches
+  `KTHREAD_STATE_TERMINATED` under Ryubing (`failures: 0`). There is one guest
+  main thread on its own host thread; the GuestScheduler, preemption, XAM and
+  xboxkrnl exports are not in this build.
 - `nxbox-launchertest` builds the real `ContentManager` and `system_manifest`
   code: it mounts the staged GOD package as `GAME:`, resolves `GameInfo.xml`
   and the managed `.exe` through the VFS, round-trips the 0x34 launch record,
@@ -279,13 +294,14 @@ Not proven:
    mspack LZX, capstone, zlib-ng (configure step). `fmt` is header-only,
    mbedtls AES/SHA1 is built by `nxbox-mbedtls`, and the xbyak_aarch64 object
    code is built by `platform/` already.
-2. Grow `nxbox-kernel-lite` into the M5 kernel: xboxkrnl exports, guest thread
-   creation/scheduler, and the full XAM surface so the real
+2. Grow `nxbox-kernel-lite` into the M5 kernel: xboxkrnl exports, the
+   `GuestScheduler`/preemption and multiple guest threads on top of the real
+   `XThread` launch, and the full XAM surface so the real
    `xna_titlelauncher.xex` can load from the user's sysext files. Fix
    `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the page table
    before enabling precompilation and guest object bodies.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch series is now fourteen Edge
+   stable, to catch GCC/devkitPro drift. The patch series is now fifteen Edge
    patches plus the nested xbyak patch.
 
 ## Reproduction notes

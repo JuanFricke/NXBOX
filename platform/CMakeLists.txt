@@ -78,6 +78,7 @@ add_library(nxbox-kernel-lite STATIC
   ${_edge}/src/xenia/kernel/user_module.cc
   ${_edge}/src/xenia/kernel/xmodule.cc
   ${_edge}/src/xenia/kernel/xobject.cc
+  ${_edge}/src/xenia/kernel/xthread.cc
   ${_edge}/src/xenia/kernel/util/native_list.cc
   ${_edge}/src/xenia/kernel/util/object_table.cc
   ${_edge}/src/xenia/kernel/xam/content_manager.cc

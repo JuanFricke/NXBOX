@@ -33,7 +33,7 @@ platform/
   ppctest/main.cpp        NRO that executes one translated PPC function
   ppcsuite/main.cpp       NRO that runs the multi-instruction PPC suite
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
-  kerneltest/main.cpp     NRO that loads a XEX through real KernelState/UserModule
+  kerneltest/main.cpp     NRO that loads a XEX and launches it on a real XThread
   launchertest/main.cpp   NRO for ContentManager, launch data and sysext lookup
   xamlaunchtest/main.cpp  NRO that imports the XAM launch-data exports
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
@@ -687,9 +687,10 @@ as loader-only:
 - The module list uses explicit guest pointers rather than
   `HostToGuestVirtual`. The page-table `Memory` mode has no host-to-guest
   reverse mapping yet.
-- `XThread::GetCurrentThreadHandle` is a loader-only stub returning 0, and the
-  `dump_xex`/`allow_plugins` cvars are defined locally because the emulator and
-  plugin loader are not built. mspack LZX is still a stub; the test XEX is
+- The slice-15 loader build stubbed `XThread::GetCurrentThreadHandle`; slice 18
+  compiles the real `xthread.cc` and removes that stub. The
+  `dump_xex`/`allow_plugins` cvars are still defined locally because the emulator
+  and plugin loader are not built. mspack LZX is still a stub; the test XEX is
   uncompressed.
 
 These are real loader-path limitations, not test fakes: the `KernelState`,
@@ -810,8 +811,64 @@ used the same wrong address. A host-written guest page was invisible:
 Patch 0013 is correctness, not a hot-path cost: it adds three integer
 instructions per guest memory access in page-table mode (a second shift, a
 left shift and a subtract). The existing PPC suite, XEX, kernel and launcher
-probes all pass after it. The full XAM module, the guest thread that calls it, and the
-real launcher are still missing.
+probes all pass after it. The full XAM module and the real launcher are still
+missing; slice 18 adds the guest thread itself.
+
+## Slice 18: real guest thread execution
+
+`nxbox-kerneltest` no longer resolves and calls the entry point by hand. It now
+loads `thread-test.xex`, calls `KernelState::LaunchModule`, resumes the returned
+real `XThread`, and waits for it to exit. The probe does not call
+`ResolveFunction` or `Function::Call`.
+
+The guest title writes 42 to a data page at 0x82020000, returns 42 in `r3`, and
+returns to the sentinel LR. The probe checks the marker, the guest KTHREAD
+(`terminated`, `KTHREAD_STATE_TERMINATED`), the returned `r3`, and that
+`XThread::is_running()` is false after the host wait completes. Under Ryubing:
+
+```
+PASS KernelState::LaunchModule
+PASS launched thread is the main thread
+PASS main thread starts suspended
+PASS main thread has a real cpu::ThreadState
+PASS main thread exposes a host wait handle
+PASS Resume() starts the guest main thread
+PASS guest main thread exited
+marker = 0x0000002a
+PASS guest entry wrote marker 42 on the guest thread
+PASS guest KTHREAD is marked terminated
+PASS guest KTHREAD state is terminated
+PASS XThread is no longer running
+r3 = 0x0000002a
+PASS guest entry returned 42 in r3
+failures: 0
+```
+
+Patch 0015 adds the Horizon kernel-lite thread path:
+
+- `XThread::Create` runs every lite thread on a real host thread instead of a
+  scheduler fiber. `Resume` starts that host thread; `Exit` records the real
+  guest KTHREAD exit and returns to the host-thread wrapper so the threading
+  layer can signal completion.
+- The lite stack allocator uses the 0x30000000-0x38000000 title-stack region
+  through the normal guest heap instead of the missing
+  `MmCreateKernelStack`/`MmDeleteKernelStack` exports.
+- `InitializeGuestObject` uses the known KTHREAD guest address instead of
+  `Memory::HostToGuestVirtual`, which still has no page-table reverse lookup,
+  and links the thread into the title process list without a spinlock (one
+  thread, no preemption).
+- `PPCContext` carries the page-table pointer, so kernel helpers that call
+  `context->TranslateVirtual` (the thread/process list code first exposed this)
+  resolve through the table instead of the null contiguous `membase`.
+- `KernelState::LaunchModule` skips the boot-animation DLL and XAM task pool in
+  lite mode; `SetExecutableModule` skips the deferred dispatch worker;
+  `OnThreadExecute`/`OnThreadExit` are no-ops until DLL attach/APC support
+  exists.
+
+This is still one guest main thread. There is no `GuestScheduler`, preemption,
+priority policy, APC delivery, DllMain notification or multi-thread wait yet.
+The guest scheduler and PPU/Xenon thread model are the next slice. The probe is
+emulator-tested under Ryubing only; no L4T or physical-Horizon run has happened.
 
 ## What is still missing
 
@@ -837,10 +894,10 @@ real launcher are still missing.
 - **Capstone.** Debug disassembly is stubbed out; the real library is needed
   before JIT machine-code dumps are useful.
 - **The full kernel/emulator chain (M5).** The reduced loader path now uses the
-  real `KernelState`/`UserModule`/module table (slice 15), but there is no
-  `Emulator`, XAM, xboxkrnl export table, guest thread creation, scheduler or
-  GPU. A title that imports xboxkrnl functions still needs those modules; the
-  GCC 16 union fix is already in patch 0004.
+  real `KernelState`/`UserModule`/module table and launches one real `XThread`
+  (slice 18), but there is no `Emulator`, XAM, xboxkrnl export table,
+  `GuestScheduler`/preemption or GPU. A title that imports xboxkrnl functions
+  still needs those modules; the GCC 16 union fix is already in patch 0004.
 - **Full XAM and the XNA runtime.** `ContentManager` mounts a package through
   the VFS (slice 16), and a reduced `xam.xex` module now delivers the 0x34
   launch record to guest imports (slice 17). There is still no full
@@ -880,10 +937,10 @@ real launcher are still missing.
    the reduced launch-data module registered. The content lookup, manifest
    path and guest launch-data import are proven; the real binary will expose
    the next missing `xboxkrnl`/XAM exports.
-2. Grow the kernel slice: compile `xboxkrnl` exports, create a guest main thread
-   and scheduler entry, and replace the XThread/threading stubs. Then add the
-   managed-executable path. `user_module.cc` still returns
-   `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic.
+2. Grow the kernel slice: compile `xboxkrnl` exports, add the real
+   `GuestScheduler`/preemption and multiple guest threads on top of the one real
+   `XThread` launch, then add the managed-executable path. `user_module.cc` still
+   returns `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic.
 3. Fix `XexModule::Precompile`/`Memory::SearchAligned` for the page table so
    save/rest discovery and function precompilation work across an image whose
    last byte is at the end of a mapped range. The loader slice skips it.

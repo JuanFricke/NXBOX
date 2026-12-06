@@ -1,12 +1,15 @@
 // Kernel-path probe: load a real XEX through KernelState::LoadUserModule and
-// UserModule, then execute its entry point on the A64 backend. The KernelState
-// is Edge's real implementation (Horizon loader-only constructor); there is no
-// fake kernel/module in this path.
+// UserModule, then launch it through KernelState::LaunchModule on the real
+// XThread. The guest entry writes a marker and exits; the probe never resolves
+// or calls the entry point itself. The KernelState, UserModule and XThread are
+// Edge's real implementations (Horizon kernel-lite constructor/path); there is
+// no fake kernel, module or thread in this path.
 
 #include <switch.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -15,12 +18,15 @@
 #include <memory>
 
 #include "guest_memory_horizon.h"
+#include "xenia/base/threading.h"
 #include "xenia/cpu/backend/a64/a64_backend.h"
+#include "xenia/cpu/export_resolver.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/cpu/thread_state.h"
 #include "xenia/cpu/xex_module.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/user_module.h"
+#include "xenia/kernel/xthread.h"
 #include "xenia/memory.h"
 #include "xenia/vfs/devices/host_path_device.h"
 #include "xenia/vfs/virtual_file_system.h"
@@ -90,32 +96,27 @@ int main(int, char**) {
   memory.SetHorizonMemory(hooks, guest.table());
   Check(memory.Initialize(), "Memory::Initialize (page table)");
 
-  auto processor = std::make_unique<xe::cpu::Processor>(&memory, nullptr);
+  xe::cpu::ExportResolver export_resolver;
+  auto processor =
+      std::make_unique<xe::cpu::Processor>(&memory, &export_resolver);
   auto backend = std::make_unique<xe::cpu::backend::a64::A64Backend>();
   Check(processor->Setup(std::move(backend)), "Processor::Setup");
 
-  auto* heap = memory.LookupHeap(0x82000000u);
-  Check(heap != nullptr, "0x82000000 heap");
-  if (!heap) {
-    std::_Exit(1);
-  }
-  Check(heap->AllocFixed(0x82200000u, 0x10000, 0x10000,
-                         xe::kMemoryAllocationReserve |
-                             xe::kMemoryAllocationCommit,
-                         xe::kMemoryProtectRead | xe::kMemoryProtectWrite),
-        "allocate stack pages");
+  // The XEX loader, the real XThread and the launch path allocate their own
+  // guest stack, TLS and KTHREAD. The probe does not pre-map a stack page or
+  // construct a ThreadState for the entry.
 
   // The kernel resolves modules through the same VirtualFileSystem the content
   // slice uses. Mount the probe's SD directory as sdmc: so the path passed to
-  // LoadUserModule is literally sdmc:/nxbox/test.xex on the host.
+  // LoadUserModule is literally sdmc:/nxbox/thread-test.xex on the host.
   xe::vfs::VirtualFileSystem file_system;
   auto host_device = std::make_unique<xe::vfs::HostPathDevice>(
       "sdmc:", "sdmc:/", true, false, "HostPath");
   Check(host_device->Initialize(), "initialize host path device");
   Check(file_system.RegisterDevice(std::move(host_device)),
         "register host path device");
-  Check(file_system.ResolvePath("sdmc:\\nxbox\\test.xex") != nullptr,
-        "resolve sdmc:\\nxbox\\test.xex through VFS");
+  Check(file_system.ResolvePath("sdmc:\\nxbox\\thread-test.xex") != nullptr,
+        "resolve sdmc:\\nxbox\\thread-test.xex through VFS");
 
   auto kernel = std::make_unique<xe::kernel::KernelState>(
       &memory, processor.get(), &file_system);
@@ -124,7 +125,7 @@ int main(int, char**) {
         "KernelState is the shared kernel");
 
   X_STATUS load_status = X_STATUS_UNSUCCESSFUL;
-  auto module = kernel->LoadUserModule("sdmc:\\nxbox\\test.xex", false,
+  auto module = kernel->LoadUserModule("sdmc:\\nxbox\\thread-test.xex", false,
                                        &load_status);
   Check(module != nullptr, "KernelState::LoadUserModule");
   if (!module) {
@@ -153,22 +154,59 @@ int main(int, char**) {
   Check(module->entry_point() == 0x82010000u, "entry point is 0x82010000");
   Check(kernel->GetUserModuleForAddress(0x82010000u) != nullptr,
         "module table resolves the entry address");
-  Check(kernel->IsModuleLoaded("test.xex"), "module table contains test.xex");
-  Check(kernel->GetModule("test.xex") != nullptr,
-        "GetModule resolves test.xex");
+  Check(kernel->IsModuleLoaded("thread-test.xex"), "module table contains thread-test.xex");
+  Check(kernel->GetModule("thread-test.xex") != nullptr,
+        "GetModule resolves thread-test.xex");
 
-  processor->backend()->CommitExecutableRange(0x82010000u, 0x82020000u);
+  // The marker page is part of the XEX data section; it starts zeroed.
+  auto* marker = memory.TranslateVirtual<xe::be<uint32_t>*>(0x82020000u);
+  Check(marker != nullptr, "marker data page is mapped");
+  Check(marker != nullptr && *marker == 0, "marker page starts zero");
 
-  auto thread_state = std::make_unique<xe::cpu::ThreadState>(
-      processor.get(), 0x100, 0x82200000u, 0x821FF000u);
-  auto* fn = processor->ResolveFunction(module->entry_point());
-  Check(fn != nullptr, "ResolveFunction(0x82010000)");
-  if (fn) {
-    auto* context = thread_state->context();
-    context->lr = 0xBCBCBCBCu;
-    fn->Call(thread_state.get(), 0xBCBCBCBCu);
-    Line("r3 = 0x%llx", static_cast<unsigned long long>(context->r[3]));
-    Check(context->r[3] == 42, "kernel-loaded entry returned 42 in r3");
+  auto main_thread = kernel->LaunchModule(module);
+  Check(main_thread != nullptr, "KernelState::LaunchModule");
+  if (!main_thread) {
+    Line("failures: %d", g_failures);
+    if (g_file) {
+      fclose(g_file);
+      g_file = nullptr;
+    }
+    std::_Exit(1);
+  }
+  Check(main_thread->main_thread(), "launched thread is the main thread");
+  Check(!main_thread->is_running(), "main thread starts suspended");
+  Check(main_thread->thread_state() != nullptr,
+        "main thread has a real cpu::ThreadState");
+  Check(main_thread->wait_handle() != nullptr,
+        "main thread exposes a host wait handle");
+
+  Check(main_thread->Resume() == X_STATUS_SUCCESS,
+        "Resume() starts the guest main thread");
+  const xe::threading::WaitResult wait_result =
+      xe::threading::Wait(main_thread->wait_handle(), std::chrono::seconds(10));
+  Check(wait_result == xe::threading::WaitResult::kSuccess,
+        "guest main thread exited");
+
+  if (marker) {
+    Line("marker = 0x%08x", static_cast<uint32_t>(*marker));
+  }
+  Check(marker != nullptr && *marker == 42,
+        "guest entry wrote marker 42 on the guest thread");
+
+  auto* kthread = main_thread->guest_object<xe::kernel::X_KTHREAD>();
+  Check(kthread != nullptr && kthread->terminated == 1,
+        "guest KTHREAD is marked terminated");
+  Check(kthread != nullptr &&
+            kthread->thread_state == xe::kernel::KTHREAD_STATE_TERMINATED,
+        "guest KTHREAD state is terminated");
+  Check(!main_thread->is_running(), "XThread is no longer running");
+
+  auto* thread_state = main_thread->thread_state();
+  if (thread_state) {
+    const uint32_t r3 =
+        static_cast<uint32_t>(thread_state->context()->r[3]);
+    Line("r3 = 0x%08x", r3);
+    Check(r3 == 42, "guest entry returned 42 in r3");
   }
 
   Line("failures: %d", g_failures);
