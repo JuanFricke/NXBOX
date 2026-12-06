@@ -191,11 +191,12 @@ lsl(w17, w17, 12);
 sub(x16, x16, x17);
 ```
 
-Two integer instructions are added per page-table guest access; the shift
-reuses the page-index work. After the fix, `nxbox-ppcsuite` (eight functions),
-`nxbox-xextest`, `nxbox-kerneltest`, `nxbox-launchertest` and
-`nxbox-xamlaunchtest` all pass under Ryubing. This is emulator-tested only and
-needs the hardware run (#5/#15).
+Three integer instructions are added per page-table guest access (a second
+shift, a left shift and a subtract; the page index shift is repeated for the
+bias). After the fix, `nxbox-ppcsuite` (eight functions), `nxbox-xextest`,
+`nxbox-kerneltest`, `nxbox-launchertest` and `nxbox-xamlaunchtest` all pass
+under Ryubing. This is emulator-tested only and needs the hardware run
+(#5/#15).
 
 ## Emulator smoke test (Ryubing, not evidence)
 

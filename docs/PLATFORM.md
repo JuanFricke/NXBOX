@@ -807,10 +807,10 @@ used the same wrong address. A host-written guest page was invisible:
   cross-page tail. Patch 0013 subtracts `address & ~0xFFF` in
   `EmitPageTableLookup`, restoring `host_page_base + (address & 0xFFF)`.
 
-Patch 0013 is correctness, not a hot-path cost: it adds two integer
-instructions per guest memory access in page-table mode (the shift is reused
-from the index). The existing PPC suite, XEX, kernel and launcher probes all
-pass after it. The full XAM module, the guest thread that calls it, and the
+Patch 0013 is correctness, not a hot-path cost: it adds three integer
+instructions per guest memory access in page-table mode (a second shift, a
+left shift and a subtract). The existing PPC suite, XEX, kernel and launcher
+probes all pass after it. The full XAM module, the guest thread that calls it, and the
 real launcher are still missing.
 
 ## What is still missing
