@@ -35,7 +35,7 @@ cmake --build build/shell
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX; real mbedtls AES/SHA1 | all `PASS`, `r3 = 0x2a`, two crypto known answers; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-contenttest.nro` | `nxbox/contenttest.log` | finds a GOD package and parses `GameInfo.bin` | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/content/<TitleID>/00000002/<hash>` |
-| `nxbox-gputest.nro` | `nxbox/gputest.log` | deko3d device/swapchain/clear/present | all `PASS`, `failures: 0`; record the 60-frame time and GPU clocks |
+| `nxbox-gputest.nro` | `nxbox/gputest.log` | deko3d device/swapchain + UAM/DKSH triangle | all `PASS`, `failures: 0`; record the 60-frame time and GPU clocks |
 | `nxbox-mappedtest.nro` | `nxbox/mappedtest.log` | file-backed MappedMemory over devoptab | read/slice work, verify byte `170` after write |
 | `nxbox-linktest.nro` | `nxbox/linktest.log` | `libxenia-base.a` on Horizon | guest tick frequency `19200000`, ticks advance |
 

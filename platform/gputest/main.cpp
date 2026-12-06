@@ -15,6 +15,7 @@ constexpr uint32_t kFramebufferCount = 2;
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
 constexpr uint32_t kFrames = 60;
+constexpr uint32_t kCodeMemSize = 64 * 1024;
 
 FILE* g_file = nullptr;
 int g_failures = 0;
@@ -48,8 +49,49 @@ DkSwapchain g_swapchain = nullptr;
 DkMemBlock g_cmdbuf_mem = nullptr;
 DkCmdBuf g_cmdbuf = nullptr;
 DkCmdList g_bind_framebuffer[kFramebufferCount] = {};
-DkCmdList g_clear = 0;
+DkCmdList g_render = 0;
 DkQueue g_queue = nullptr;
+
+DkMemBlock g_code_mem = nullptr;
+uint32_t g_code_offset = 0;
+DkShader g_vertex_shader = {};
+DkShader g_fragment_shader = {};
+
+bool LoadShader(DkShader* shader, const char* path) {
+  FILE* file = fopen(path, "rb");
+  if (!file) {
+    Line("missing shader %s", path);
+    return false;
+  }
+  fseek(file, 0, SEEK_END);
+  const long size = ftell(file);
+  rewind(file);
+  if (size <= 0) {
+    fclose(file);
+    return false;
+  }
+  const uint32_t aligned_size =
+      (uint32_t(size) + DK_SHADER_CODE_ALIGNMENT - 1) &
+      ~(DK_SHADER_CODE_ALIGNMENT - 1);
+  if (g_code_offset + aligned_size > kCodeMemSize) {
+    fclose(file);
+    return false;
+  }
+  const uint32_t offset = g_code_offset;
+  g_code_offset += aligned_size;
+  void* destination =
+      static_cast<uint8_t*>(dkMemBlockGetCpuAddr(g_code_mem)) + offset;
+  const bool read = fread(destination, 1, size_t(size), file) == size_t(size);
+  fclose(file);
+  if (!read) {
+    return false;
+  }
+  DkShaderMaker maker;
+  dkShaderMakerDefaults(&maker, g_code_mem, offset);
+  dkShaderInitialize(shader, &maker);
+  Line("shader %s size=%ld", path, size);
+  return true;
+}
 
 bool GraphicsInitialize() {
   DkDeviceMaker device_maker;
@@ -98,6 +140,19 @@ bool GraphicsInitialize() {
     return false;
   }
 
+  dkMemBlockMakerDefaults(&block_maker, g_device, 64 * 1024);
+  block_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached |
+                      DkMemBlockFlags_Code;
+  g_code_mem = dkMemBlockCreate(&block_maker);
+  Check(g_code_mem != nullptr, "shader code memory created");
+  if (!g_code_mem) {
+    return false;
+  }
+  Check(LoadShader(&g_vertex_shader, "romfs:/shaders/triangle_vsh.dksh"),
+        "vertex shader loaded");
+  Check(LoadShader(&g_fragment_shader, "romfs:/shaders/color_fsh.dksh"),
+        "fragment shader loaded");
+
   dkMemBlockMakerDefaults(&block_maker, g_device, 16 * 1024);
   block_maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
   g_cmdbuf_mem = dkMemBlockCreate(&block_maker);
@@ -121,9 +176,27 @@ bool GraphicsInitialize() {
     dkCmdBufBindRenderTarget(g_cmdbuf, &image_view, nullptr);
     g_bind_framebuffer[i] = dkCmdBufFinishList(g_cmdbuf);
   }
+
+  DkViewport viewport = {0.0f, 0.0f, float(kWidth), float(kHeight), 0.0f, 1.0f};
+  DkScissor scissor = {0, 0, kWidth, kHeight};
+  DkShader const* shaders[] = {&g_vertex_shader, &g_fragment_shader};
+  DkRasterizerState rasterizer_state;
+  DkColorState color_state;
+  DkColorWriteState color_write_state;
+  dkRasterizerStateDefaults(&rasterizer_state);
+  dkColorStateDefaults(&color_state);
+  dkColorWriteStateDefaults(&color_write_state);
+
+  dkCmdBufSetViewports(g_cmdbuf, 0, &viewport, 1);
+  dkCmdBufSetScissors(g_cmdbuf, 0, &scissor, 1);
   dkCmdBufClearColorFloat(g_cmdbuf, 0, DkColorMask_RGBA, 0.125f, 0.294f,
                           0.478f, 1.0f);
-  g_clear = dkCmdBufFinishList(g_cmdbuf);
+  dkCmdBufBindShaders(g_cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
+  dkCmdBufBindRasterizerState(g_cmdbuf, &rasterizer_state);
+  dkCmdBufBindColorState(g_cmdbuf, &color_state);
+  dkCmdBufBindColorWriteState(g_cmdbuf, &color_write_state);
+  dkCmdBufDraw(g_cmdbuf, DkPrimitive_Triangles, 3, 1, 0, 0);
+  g_render = dkCmdBufFinishList(g_cmdbuf);
 
   DkQueueMaker queue_maker;
   dkQueueMakerDefaults(&queue_maker, g_device);
@@ -147,6 +220,10 @@ void GraphicsExit() {
     dkMemBlockDestroy(g_cmdbuf_mem);
     g_cmdbuf_mem = nullptr;
   }
+  if (g_code_mem) {
+    dkMemBlockDestroy(g_code_mem);
+    g_code_mem = nullptr;
+  }
   if (g_swapchain) {
     dkSwapchainDestroy(g_swapchain);
     g_swapchain = nullptr;
@@ -168,10 +245,12 @@ int main(int, char**) {
   mkdir("sdmc:/nxbox", 0777);
   g_file = fopen("sdmc:/nxbox/gputest.log", "w");
 
-  Line("NXBOX deko3d clear test");
+  Line("NXBOX deko3d clear + triangle test");
+  Check(R_SUCCEEDED(romfsInit()), "romfs mounted");
   if (!GraphicsInitialize()) {
     Line("graphics initialization failed");
     GraphicsExit();
+    romfsExit();
     Line("failures: %d", g_failures);
     std::_Exit(1);
   }
@@ -180,7 +259,7 @@ int main(int, char**) {
   for (uint32_t frame = 0; frame < kFrames; ++frame) {
     const int slot = dkQueueAcquireImage(g_queue, g_swapchain);
     dkQueueSubmitCommands(g_queue, g_bind_framebuffer[slot]);
-    dkQueueSubmitCommands(g_queue, g_clear);
+    dkQueueSubmitCommands(g_queue, g_render);
     dkQueuePresentImage(g_queue, g_swapchain, slot);
     if ((frame & 15) == 15) {
       Line("presented %u frames", frame + 1);
@@ -189,12 +268,13 @@ int main(int, char**) {
   dkQueueWaitIdle(g_queue);
   const uint64_t end = svcGetSystemTick();
   const uint64_t elapsed_ns = armTicksToNs(end - start);
-  Line("presented %u frames in %llu ms", kFrames,
+  Line("presented %u triangle frames in %llu ms", kFrames,
        static_cast<unsigned long long>(elapsed_ns / 1000000ULL));
-  Check(true, "deko3d clear/present loop completed");
+  Check(true, "deko3d triangle loop completed");
 
   GraphicsExit();
   Check(g_device == nullptr, "graphics resources destroyed");
+  romfsExit();
 
   Line("failures: %d", g_failures);
   if (g_file) {

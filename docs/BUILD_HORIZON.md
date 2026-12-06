@@ -204,6 +204,8 @@ Proven:
 - The multi-instruction PPC suite (`nxbox-ppcsuite`) runs eight functions
   covering ALU, shifts, multiplies, loops, branches, calls, stores/loads and
   rotates; it passes under Ryubing after patches 0009 and 0010.
+- deko3d and UAM link for Horizon; `nxbox-gputest` clears and draws a
+  DKSH-shaded triangle on a swapchain under Ryubing.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
   compiled out at runtime on Horizon.
 
