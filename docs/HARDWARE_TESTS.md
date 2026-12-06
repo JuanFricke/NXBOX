@@ -34,6 +34,7 @@ cmake --build build/shell
 | `nxbox-ppcsuite.nro` | `nxbox/ppcsuite.log` | eight PPC functions (ALU, branch, call, load/store, rotate) | all 8 `PASS`, `failures: 0`; needs `sdmc:/nxbox/ppc-suite.xex` |
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX; real mbedtls AES/SHA1 | all `PASS`, `r3 = 0x2a`, two crypto known answers; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-kerneltest.nro` | `nxbox/kerneltest.log` | real `KernelState`/`UserModule` load and launch a XEX through `KernelState::LaunchModule` on a real `XThread` | all `PASS`, marker `0x2a`, `r3 = 0x2a`, `failures: 0`; needs `sdmc:/nxbox/thread-test.xex` |
+| `nxbox-threadschedtest.nro` | `nxbox/threadschedtest.log` | guest `ExCreateThread`/`KeWaitForSingleObject` on the real `GuestScheduler`; two XThreads run and exit | all `PASS`, both KTHREAD exit statuses 42, `failures: 0`; needs `sdmc:/nxbox/multithread-test.xex` |
 | `nxbox-launchertest.nro` | `nxbox/launchertest.log` | real `ContentManager` mounts a GOD package; 0x34 launch record; sysext manifest lookup | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `test.xex` and the staged content layout below |
 | `nxbox-xamlaunchtest.nro` | `nxbox/xamlaunchtest.log` | guest XEX imports the XAM launch-data exports and receives the 0x34 record | all `PASS`, `r3 = 0xcafebabe`, `failures: 0`; needs `sdmc:/nxbox/launch-data.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
@@ -48,6 +49,12 @@ cmake --build build/shell
 run `python3 tools/make-thread-xex.py` and copy `build/thread-test.xex` to
 `sdmc:/nxbox/thread-test.xex`. The kernel probe resolves the guest path
 through a `HostPathDevice` mounted at `sdmc:`.
+
+`nxbox-threadschedtest` needs the multi-thread title:
+run `python3 tools/make-multithread-xex.py` and copy
+`build/multithread-test.xex` to `sdmc:/nxbox/multithread-test.xex`. It creates a
+second guest thread through the reduced `xboxkrnl.exe` module and verifies both
+KTHREAD exits; no sysext or game file is involved.
 
 `nxbox-ppcsuite` needs the suite title: run `python3 tools/make-ppc-suite.py`
 and copy `build/ppc-suite.xex` to `sdmc:/nxbox/ppc-suite.xex`.
@@ -80,6 +87,12 @@ system files, and mounts that fixture at
 `\Device\Harddisk0\SystemExtPartition`. It never writes to a real sysext
 folder. Do not put real sysext files in the repository; copy them only to the
 SD card when testing the real launcher later.
+
+Slice 19's primary path requires the user's own real `xna_titlelauncher.xex`
+under a `system.manifest`-described sysext mount. On the current test SD card
+that folder contained a launcher with the same SHA-256 as the synthetic
+`test.xex`, so the slice correctly fell back to 19B. Do not treat the
+`sysext-fixture` or `sysext` folders as evidence that the real launcher loaded.
 
 ## Recording results
 

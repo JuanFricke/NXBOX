@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Sixteen patch files are kept in `patches/` (fifteen for Edge, one for
+Seventeen patch files are kept in `patches/` (sixteen for Edge, one for
 xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
 worktrees. It finds the newest already-applied patch from the end of the
 series, so an earlier patch whose context was changed by a later one (0005 by
@@ -202,12 +202,23 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 
 | Change | Why |
 | --- | --- |
-| `XThread` runs the lite thread on a real host thread, not a GuestScheduler fiber; `Resume` starts it and `Exit` returns to the host wrapper after recording the KTHREAD exit | The first real guest thread must be Edge's `XThread`, but the scheduler, preemption and APC machinery are not in the reduced kernel yet. Returning to the wrapper lets the Horizon thread signal completion instead of leaving `finished_` unset. |
+| `XThread` runs the lite thread on a host thread in the slice-18 stopgap; `Resume` starts it and `Exit` returns to the host wrapper after recording the KTHREAD exit | The first real guest thread must be Edge's `XThread`; slice 18 did not yet have the scheduler. Patch 0016 replaces this stopgap with the real `GuestScheduler`. |
 | Lite stack allocation uses the 0x30000000-0x38000000 heap region; `FreeStack` releases it through the heap | `MmCreateKernelStack`/`MmDeleteKernelStack` live in the unbuilt xboxkrnl module |
-| `InitializeGuestObject` uses the known KTHREAD guest address and links the process thread list without a spinlock | Page-table memory has no host-to-guest reverse lookup; one thread has no lock contention |
+| `InitializeGuestObject` uses the known KTHREAD guest address and links the process thread list without a spinlock | Page-table memory has no host-to-guest reverse lookup; the one-thread slice has no lock contention |
 | `PPCContext` carries `horizon_page_table`; `TranslateVirtual` resolves through it | Kernel helpers used `virtual_membase + guest`, which dereferenced the guest address as a host pointer in page-table mode. The first failure was the title-process thread list write. |
 | `KernelState::LaunchModule`/`SetExecutableModule`/`OnThreadExecute`/`OnThreadExit` skip XAM, boot animation, dispatch worker and DLL attach in lite mode | Those paths need the full kernel/XAM/APC surface; the real `XThread` launch does not |
 | `KernelState::InitializeProcess` derives idle/title/system process guest addresses from `KernelGuestGlobals` | `HostToGuestVirtual` has no page-table reverse mapping and the legacy subtraction of the null membase returns a bogus low 32-bit host address |
+
+### `patches/xenia-edge/0016-horizon-guest-scheduler-lite.patch`
+
+| Change | Why |
+| --- | --- |
+| Lite `KernelState` constructs Edge's real `GuestScheduler`; the lite destructor shuts it down and deletes it before the object table is reset | Guest threads now run on scheduler fibers; the scheduler is a real subsystem, not a test double |
+| Lite `XThread::Create` uses the scheduler fiber path for guest threads; `Resume` readies the fiber; `SetActiveCpu` migrates queued fibers | Replaces the slice-18 host-thread stopgap so multiple guest threads run cooperatively |
+| Lite `XThread::Exit` records the KTHREAD exit, signals the fiber exit event, calls `NotifyThreadExited` and yields to the dispatcher | The scheduler owns fiber reclamation; returning to the fiber entry would abort. The exit event keeps thread-object waits working. |
+| `XObject::Wait`'s kernel-APC call is compiled out of the lite path | APC delivery is not implemented yet; nothing queues a kernel APC, so the path is unreachable |
+| `kernel_flags.cc` and `guest_scheduler.cc` join `nxbox-kernel-lite` | The scheduler needs its cvar and its real dispatch implementation |
+| `platform/src/profiling_horizon.cc` adds no-op `CreateThreadLog`/`SwapThreadLog`/`RetireThreadLog` | Edge's scheduler installs a per-fiber profiler log; Horizon profiling remains disabled |
 
 ## Failure table (what broke and why)
 
@@ -255,9 +266,16 @@ Proven:
   `KernelState::LoadUserModule` and `FinishLoadingUserModule`, then launches it
   through `KernelState::LaunchModule` on a real `XThread`. The guest entry writes
   marker 42, returns 42 in `r3`, and the thread reaches
-  `KTHREAD_STATE_TERMINATED` under Ryubing (`failures: 0`). There is one guest
-  main thread on its own host thread; the GuestScheduler, preemption, XAM and
-  xboxkrnl exports are not in this build.
+  `KTHREAD_STATE_TERMINATED` under Ryubing (`failures: 0`). Slice 19B moved
+  this thread onto Edge's real `GuestScheduler` fiber path.
+- `nxbox-threadschedtest` runs a synthetic XEX on the real main `XThread`. The
+  guest imports `ExCreateThread` (0x0D) and `KeWaitForSingleObject` (0xB0) from
+  a reduced `xboxkrnl.exe` module, creates a second real `XThread`, waits on
+  its KTHREAD, and both threads exit with `KTHREAD_STATE_TERMINATED` and exit
+  status 42. The probe checks the worker marker, both KTHREAD bodies, both
+  guest `r3` values and that `GuestScheduler` dispatched each fiber; it never
+  calls `ResolveFunction` or `Function::Call`. `failures: 0` under Ryubing.
+  APC delivery, DllMain notifications and APC-driven waits are still absent.
 - `nxbox-launchertest` builds the real `ContentManager` and `system_manifest`
   code: it mounts the staged GOD package as `GAME:`, resolves `GameInfo.xml`
   and the managed `.exe` through the VFS, round-trips the 0x34 launch record,
@@ -294,14 +312,14 @@ Not proven:
    mspack LZX, capstone, zlib-ng (configure step). `fmt` is header-only,
    mbedtls AES/SHA1 is built by `nxbox-mbedtls`, and the xbyak_aarch64 object
    code is built by `platform/` already.
-2. Grow `nxbox-kernel-lite` into the M5 kernel: xboxkrnl exports, the
-   `GuestScheduler`/preemption and multiple guest threads on top of the real
-   `XThread` launch, and the full XAM surface so the real
-   `xna_titlelauncher.xex` can load from the user's sysext files. Fix
-   `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the page table
-   before enabling precompilation and guest object bodies.
+2. Grow `nxbox-kernel-lite` into the M5 kernel: more xboxkrnl exports
+   (wait-by-handle, events, APC queues), DllMain notifications and the full XAM
+   surface so the real `xna_titlelauncher.xex` can load from the user's sysext
+   files. Quantify the scheduler's fiber-switch, polling and 1 ms quantum cost
+   on A57. Fix `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the
+   page table before enabling precompilation and general guest object bodies.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch series is now fifteen Edge
+   stable, to catch GCC/devkitPro drift. The patch series is now sixteen Edge
    patches plus the nested xbyak patch.
 
 ## Reproduction notes

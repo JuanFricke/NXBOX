@@ -73,7 +73,10 @@ target_link_libraries(nxbox-vfs PUBLIC nxbox-platform)
 # sections let the linker drop the full-kernel paths these slices do not use.
 add_library(nxbox-kernel-lite STATIC
   src/launch_data_module_horizon.cc
+  src/xboxkrnl_threading_horizon.cc
   ${_edge}/src/xenia/kernel/kernel_state.cc
+  ${_edge}/src/xenia/kernel/kernel_flags.cc
+  ${_edge}/src/xenia/kernel/guest_scheduler.cc
   ${_edge}/src/xenia/kernel/kernel_module.cc
   ${_edge}/src/xenia/kernel/user_module.cc
   ${_edge}/src/xenia/kernel/xmodule.cc
@@ -141,6 +144,7 @@ add_subdirectory(ppctest)
 add_subdirectory(ppcsuite)
 add_subdirectory(xextest)
 add_subdirectory(kerneltest)
+add_subdirectory(threadschedtest)
 add_subdirectory(launchertest)
 add_subdirectory(xamlaunchtest)
 add_subdirectory(stfstest)

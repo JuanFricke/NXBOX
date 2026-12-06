@@ -1,8 +1,9 @@
 # Guest memory strategy on Horizon (#15)
 
-Status: **analysis and proposed design; no implementation yet.** The final
-choice needs the hardware measurements listed at the end. This note records why
-the obvious options do not work and what a viable backend must change.
+Status: **page-table backend implemented and emulator-tested; hardware
+measurements still pending.** The final choice needs the A57 measurements
+listed at the end. This note records why the obvious options do not work and
+what the implemented backend changes.
 
 ## Requirements
 
@@ -217,6 +218,28 @@ the known KTHREAD guest address for its wait-timer links.
 general page-table reverse lookup. The launched thread and its process list do
 not need one; object bodies, APCs and DLL notifications still do, and the
 module list continues to use explicit guest pointers.
+
+### GuestScheduler and kernel objects (slice 19)
+
+The real `GuestScheduler` now multiplexes multiple guest `XThread`s on its
+fiber dispatch threads. The page table needed no new mode for this:
+
+- Fiber stacks are host allocations in the platform fiber layer; each guest
+  stack remains a normal guest heap allocation in the 0x30000000-0x38000000
+  title-stack region.
+- `XThread::CreateNative` allocates the KTHREAD body through `SystemHeapAlloc`,
+  so the body is reachable from both the JIT and host code through the table.
+- `XObject::Wait` polls the host wait primitive and parks the fiber through
+  `GuestScheduler::BlockCurrentThread`. The reduced `KeWaitForSingleObject`
+  resolves the KTHREAD pointer with `ObjectTable::LookupAllocatedBody`, not
+  `HostToGuestVirtual`, so no reverse lookup is needed for the worker wait.
+- The lite `XThread::Exit` path records the KTHREAD exit, signals the fiber exit
+  event and yields to the scheduler instead of calling host `Thread::Exit`.
+
+The cooperative wait/poll cost and the fiber switch cost are not measured on
+A57 hardware yet. The reverse lookup is still required for the general
+`XObject::GetNativeObject` path (unwrapped events, APCs), which this slice does
+not use.
 
 
 

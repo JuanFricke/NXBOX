@@ -20,6 +20,8 @@ platform/
   src/fiber_horizon.cc    xe::threading::Fiber over a context switch
   src/fiber_switch_arm64.S AAPCS64 callee-saved context switch
   src/guest_memory_horizon.cc 4 KiB page table + physical/virtual pools
+  src/launch_data_module_horizon.cc reduced xam.xex launch-data exports
+  src/xboxkrnl_threading_horizon.cc reduced xboxkrnl.exe thread exports
   src/memory_horizon.cc   xe::memory heap allocation/protection/views/JIT
   src/profiling_horizon.cc no-op profiler
   src/stack_walker_horizon.cc no-op stack walker
@@ -34,6 +36,7 @@ platform/
   ppcsuite/main.cpp       NRO that runs the multi-instruction PPC suite
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
   kerneltest/main.cpp     NRO that loads a XEX and launches it on a real XThread
+  threadschedtest/main.cpp NRO for GuestScheduler + guest-created threads
   launchertest/main.cpp   NRO for ContentManager, launch data and sysext lookup
   xamlaunchtest/main.cpp  NRO that imports the XAM launch-data exports
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
@@ -673,11 +676,13 @@ Patch 0011 adds the Horizon-only constructor and treats `emulator_ == nullptr`
 as loader-only:
 
 - It allocates `KernelGuestGlobals`, initializes the loaded-module list and the
-  idle/system `X_KPROCESS` blocks, and does not create XAM, `GuestScheduler`,
-  SMC, NUI, the kernel object trampolines or the timestamp timer.
+  idle/system `X_KPROCESS` blocks, and does not create XAM, SMC, NUI, the kernel
+  object trampolines or the timestamp timer. Slice 19 patch 0016 does construct
+  the real `GuestScheduler` here.
 - Subsystem members are type-erased with a no-delete `unique_ptr` in this build,
-  so their destructors are not referenced. The lite kernel never constructs
-  them.
+  so their destructors are not referenced. The lite kernel never constructs XAM,
+  SMC, NUI or the timestamp timer; the scheduler is explicitly shut down in the
+  lite destructor.
 - `FinishLoadingUserModule` skips the `Emulator` patcher, image dump and DLL
   attach path.
 - `XexModule::Precompile` returns early in this build. Its `FindSaveRest` scan
@@ -694,8 +699,10 @@ as loader-only:
   uncompressed.
 
 These are real loader-path limitations, not test fakes: the `KernelState`,
-`UserModule`, `XexModule` and module table are Edge's implementations. Guest
-threads, XAM, xboxkrnl exports and the launcher are still missing.
+`UserModule`, `XexModule` and module table are Edge's implementations. Slice 19
+adds guest threads on the real `GuestScheduler` and a reduced xboxkrnl thread
+surface; full XAM, full xboxkrnl exports and the real launcher are still
+missing.
 
 ## Slice 16: ContentManager, launch record and sysext lookup
 
@@ -846,17 +853,13 @@ failures: 0
 
 Patch 0015 adds the Horizon kernel-lite thread path:
 
-- `XThread::Create` runs every lite thread on a real host thread instead of a
-  scheduler fiber. `Resume` starts that host thread; `Exit` records the real
-  guest KTHREAD exit and returns to the host-thread wrapper so the threading
-  layer can signal completion.
 - The lite stack allocator uses the 0x30000000-0x38000000 title-stack region
   through the normal guest heap instead of the missing
   `MmCreateKernelStack`/`MmDeleteKernelStack` exports.
 - `InitializeGuestObject` uses the known KTHREAD guest address instead of
   `Memory::HostToGuestVirtual`, which still has no page-table reverse lookup,
-  and links the thread into the title process list without a spinlock (one
-  thread, no preemption).
+  and links the thread into the title process list without a spinlock in the
+  one-thread slice.
 - `PPCContext` carries the page-table pointer, so kernel helpers that call
   `context->TranslateVirtual` (the thread/process list code first exposed this)
   resolve through the table instead of the null contiguous `membase`.
@@ -865,16 +868,84 @@ Patch 0015 adds the Horizon kernel-lite thread path:
   `OnThreadExecute`/`OnThreadExit` are no-ops until DLL attach/APC support
   exists.
 
-This is still one guest main thread. There is no `GuestScheduler`, preemption,
-priority policy, APC delivery, DllMain notification or multi-thread wait yet.
-The guest scheduler and PPU/Xenon thread model are the next slice. The probe is
-emulator-tested under Ryubing only; no L4T or physical-Horizon run has happened.
+Slice 18 ran the first guest main thread on its own host thread as a stopgap.
+Slice 19 patch 0016 replaces that with Edge's real `GuestScheduler` (below).
+Both probes are emulator-tested under Ryubing only; no L4T or
+physical-Horizon run has happened.
+
+## Slice 19: real GuestScheduler and guest-created threads
+
+Primary 19 could not run: the test SD card's `sdmc:/nxbox/sysext` folder
+contained `xna_titlelauncher.xex` with the same SHA-256 as the synthetic
+`test.xex` produced by `tools/make-test-xex.py`, so it was not the user's real
+launcher. No sysext or launcher was copied into or committed to the repository.
+The fallback 19B path is implemented:
+
+- Edge's real `guest_scheduler.cc` is now compiled into `nxbox-kernel-lite`, and
+  the lite `KernelState` constructs it. `kernel_flags.cc` supplies the
+  `guest_scheduler_quantum_us` cvar. The six per-CPU dispatch host threads, each
+  with its idle fiber, are started lazily by the first guest thread.
+- Patch 0016 moves lite `XThread::Create` back onto scheduler fibers, makes
+  `Resume` ready a fiber, lets affinity migrate a queued fiber, and makes lite
+  `Exit` record the KTHREAD exit, signal the fiber exit event, notify the
+  scheduler and yield to the dispatcher. The host-thread stopgap is gone.
+- `platform/src/xboxkrnl_threading_horizon.{h,cc}` is a reduced
+  `KernelModule` on `xboxkrnl.exe` that registers Edge's ordinals for
+  `ExCreateThread` (0x0D) and `KeWaitForSingleObject` (0xB0). The shims marshal
+  guest arguments into the real `XThread`, object table and cooperative
+  `XObject::Wait`; they do not stub the kernel classes. Created threads are
+  retained by the module so the probe can inspect their KTHREAD bodies after
+  the scheduler has reclaimed them.
+- `tools/make-multithread-xex.py` builds `multithread-test.xex`. Its main guest
+  thread imports both exports, calls `ExCreateThread` with
+  `ReturnKThreadPtr`, waits on the worker KTHREAD with
+  `KeWaitForSingleObject`, copies the worker's marker, and returns 42. The
+  worker writes 42 to its start context and returns 42. The worker inherits the
+  main thread's CPU 0, so the two fibers exercise cooperative scheduling on one
+  dispatch thread. The scheduler's timed preemption watchdog also starts, but
+  this short run does not demonstrate quantum expiry.
+
+`nxbox-threadschedtest` loads the XEX through `KernelState::LoadUserModule` and
+`LaunchModule` and never calls `ResolveFunction`/`Function::Call`. Under
+Ryubing:
+
+```
+PASS real GuestScheduler constructed
+PASS reduced xboxkrnl thread module loaded
+PASS KernelState::LoadUserModule(multithread)
+PASS imports resolve through XexModule
+PASS KernelState::LaunchModule
+PASS main thread runs on a scheduler fiber
+PASS Resume() readies the guest main thread
+PASS guest main thread exited
+ExCreateThread calls=1 KeWaitForSingleObject calls=1
+PASS module retained exactly one worker XThread
+worker tid=2 state=4 exit=0x0000002a
+PASS GuestScheduler dispatched the worker at least once
+PASS worker KTHREAD state is terminated
+PASS worker KTHREAD exit status is 42
+PASS worker guest function returned 42 in r3
+PASS main KTHREAD state is terminated
+PASS main KTHREAD exit status is 42
+PASS GuestScheduler dispatched the main thread at least once
+PASS worker wrote marker 42 at its start context
+PASS main thread observed the worker marker
+failures: 0
+```
+
+This is the first multiple-guest-thread execution on the real scheduler path.
+What remains: APC delivery, DllMain notifications, preemption policy validation
+on A57, wait-by-handle surfaces beyond the raw-KTHREAD test, and the real
+launcher. The scheduler's 1 ms quantum, polling and fiber-switch cost on Switch
+hardware are not measured yet.
 
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
   `WaitAll`/`WaitAny` consume semantics and timer behavior are host/emulator
-  tested. Timing, affinity and spin-wait behavior on hardware are #9.
+  tested. The real `GuestScheduler` now runs multiple guest fibers, but its
+  1 ms quantum, poll cadence, spin-wait and fiber-switch costs are unmeasured
+  on A57; timing, affinity and scheduling behavior on hardware are #9.
 - **Guest memory aliasing.** `CreateFileMappingHandle`, `MapFileView`,
   `ReserveFileViewPages` return honest failures — these are the guest aliasing
   path, distinct from `MappedMemory` (file contents, implemented). The strategy
@@ -893,11 +964,12 @@ emulator-tested under Ryubing only; no L4T or physical-Horizon run has happened.
   MMIO and write-watching must not depend on faults (#15).
 - **Capstone.** Debug disassembly is stubbed out; the real library is needed
   before JIT machine-code dumps are useful.
-- **The full kernel/emulator chain (M5).** The reduced loader path now uses the
-  real `KernelState`/`UserModule`/module table and launches one real `XThread`
-  (slice 18), but there is no `Emulator`, XAM, xboxkrnl export table,
-  `GuestScheduler`/preemption or GPU. A title that imports xboxkrnl functions
-  still needs those modules; the GCC 16 union fix is already in patch 0004.
+- **The full kernel/emulator chain (M5).** The reduced loader path uses the real
+  `KernelState`/`UserModule`/module table and now runs guest threads on the real
+  `GuestScheduler` (slice 19B). There is still no product `Emulator`, no full
+  XAM or xboxkrnl module, no APC/DllMain delivery, and no GPU. A title that
+  imports more than the two thread exports still needs those modules; the GCC
+  16 union fix is already in patch 0004.
 - **Full XAM and the XNA runtime.** `ContentManager` mounts a package through
   the VFS (slice 16), and a reduced `xam.xex` module now delivers the 0x34
   launch record to guest imports (slice 17). There is still no full
@@ -936,10 +1008,12 @@ emulator-tested under Ryubing only; no L4T or physical-Horizon run has happened.
 1. Load the user's real `xna_titlelauncher.xex` from their sysext mount with
    the reduced launch-data module registered. The content lookup, manifest
    path and guest launch-data import are proven; the real binary will expose
-   the next missing `xboxkrnl`/XAM exports.
-2. Grow the kernel slice: compile `xboxkrnl` exports, add the real
-   `GuestScheduler`/preemption and multiple guest threads on top of the one real
-   `XThread` launch, then add the managed-executable path. `user_module.cc` still
+   the next missing `xboxkrnl`/XAM exports. Slice 19 could not do this because
+   the test SD card's sysext launcher was the synthetic `test.xex`; stage the
+   real console files outside the repository and re-run before claiming it.
+2. Grow the kernel slice: replace the reduced `xboxkrnl.exe` surface with more
+   real exports (wait-by-handle, events, APC delivery) and add DllMain
+   notifications, then the managed-executable path. `user_module.cc` still
    returns `X_STATUS_NOT_IMPLEMENTED` for the `MZ`/`PE` magic.
 3. Fix `XexModule::Precompile`/`Memory::SearchAligned` for the page table so
    save/rest discovery and function precompilation work across an image whose

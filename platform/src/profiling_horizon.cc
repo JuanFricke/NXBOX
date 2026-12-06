@@ -23,4 +23,19 @@ void Profiler::ThreadEnter(const char* name) { (void)name; }
 
 void Profiler::ThreadExit() {}
 
+// Fiber-backed guest threads install a per-fiber log while they run on a
+// dispatch host thread. Profiling is disabled on Horizon, so these are no-op
+// handles and the scheduler's swap/retire pairs stay balanced.
+Profiler::ThreadLogHandle Profiler::CreateThreadLog(const char* name) {
+  (void)name;
+  return nullptr;
+}
+
+Profiler::ThreadLogHandle Profiler::SwapThreadLog(ThreadLogHandle log) {
+  (void)log;
+  return nullptr;
+}
+
+void Profiler::RetireThreadLog(ThreadLogHandle log) { (void)log; }
+
 }  // namespace xe
