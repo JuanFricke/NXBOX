@@ -35,6 +35,7 @@ platform/
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
   contenttest/main.cpp    NRO that finds a GOD package and parses GameInfo.bin
+  gputest/main.cpp        NRO that clears/presents frames through deko3d
 ```
 
 Build:
@@ -582,6 +583,33 @@ failures: 0
 The real SHA-1 path is now exercised by `XexModule::LoadContinue`; the AES
 path is ready for encrypted XEX input once a fixture exists. mspack LZX is
 still a stub, so compressed XEX images are not loadable yet.
+
+## Slice 14: deko3d device and clear baseline
+
+`nxbox-gputest` brings up the native Switch GPU path with the standard deko3d
+sequence: `DkDevice`, two RGBA8 framebuffers, a `DkSwapchain` on
+`nwindowGetDefault()`, a command buffer and a graphics queue. It binds each
+framebuffer, clears to the project blue, presents 60 frames, waits idle, and
+destroys every resource. No shaders or guest GPU commands are involved yet.
+
+Under Ryubing:
+
+```
+PASS deko3d device created
+PASS framebuffer memory created
+PASS swapchain created
+PASS command memory created
+PASS command buffer created
+PASS render queue created
+presented 60 frames in 1176 ms
+PASS deko3d clear/present loop completed
+PASS graphics resources destroyed
+failures: 0
+```
+
+The timing is the emulator's Vulkan backend, not Switch hardware. This proves
+the deko3d toolchain, swapchain and present path compile and run; it does not
+yet prove a Xenos shader path or frame pacing on a real GPU.
 
 ## What is still missing
 
