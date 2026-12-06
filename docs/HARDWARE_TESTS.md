@@ -35,6 +35,7 @@ cmake --build build/shell
 | `nxbox-xextest.nro` | `nxbox/xextest.log` | real `XexModule` loads a generated XEX; real mbedtls AES/SHA1 | all `PASS`, `r3 = 0x2a`, two crypto known answers; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-kerneltest.nro` | `nxbox/kerneltest.log` | real `KernelState`/`UserModule` load a XEX through the VFS and module table | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `sdmc:/nxbox/test.xex` |
 | `nxbox-launchertest.nro` | `nxbox/launchertest.log` | real `ContentManager` mounts a GOD package; 0x34 launch record; sysext manifest lookup | all `PASS`, `r3 = 0x2a`, `failures: 0`; needs `test.xex` and the staged content layout below |
+| `nxbox-xamlaunchtest.nro` | `nxbox/xamlaunchtest.log` | guest XEX imports the XAM launch-data exports and receives the 0x34 record | all `PASS`, `r3 = 0xcafebabe`, `failures: 0`; needs `sdmc:/nxbox/launch-data.xex` |
 | `nxbox-stfstest.nro` | `nxbox/stfstest.log` | STFS + host paths through `VirtualFileSystem`; reads `GameInfo.xml`, builds launch data | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/package` |
 | `nxbox-contenttest.nro` | `nxbox/contenttest.log` | finds a GOD package and parses `GameInfo.bin` | all `PASS`, `failures: 0`; needs `sdmc:/nxbox/content/<TitleID>/00000002/<hash>` |
 | `nxbox-gputest.nro` | `nxbox/gputest.log` | deko3d device/swapchain + UAM/DKSH triangle | all `PASS`, `failures: 0`; record the 60-frame time and GPU clocks |
@@ -48,6 +49,10 @@ cmake --build build/shell
 
 `nxbox-ppcsuite` needs the suite title: run `python3 tools/make-ppc-suite.py`
 and copy `build/ppc-suite.xex` to `sdmc:/nxbox/ppc-suite.xex`.
+
+`nxbox-xamlaunchtest` needs its import title: run
+`python3 tools/make-launch-data-xex.py` and copy `build/launch-data.xex` to
+`sdmc:/nxbox/launch-data.xex`.
 
 `nxbox-stfstest` needs a real installed-content package. Copy the GOD payload
 file (the hash-named file under `<TitleID>/00000002/` in the user's own dump)

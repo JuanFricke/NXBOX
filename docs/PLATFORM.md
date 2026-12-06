@@ -35,6 +35,7 @@ platform/
   xextest/main.cpp        NRO that loads a generated XEX and runs its entry
   kerneltest/main.cpp     NRO that loads a XEX through real KernelState/UserModule
   launchertest/main.cpp   NRO for ContentManager, launch data and sysext lookup
+  xamlaunchtest/main.cpp  NRO that imports the XAM launch-data exports
   stfstest/main.cpp       NRO that mounts a GOD/STFS package and reads its data
   contenttest/main.cpp    NRO that finds a GOD package and parses GameInfo.bin
   gputest/main.cpp        NRO that clears/presents frames through deko3d
@@ -760,6 +761,58 @@ exports (`XamLoaderGetLaunchData`), the managed XNA executable path, guest
 threads, or a GPU backend. The sysext fixture only proves the mount, manifest
 lookup and kernel load path.
 
+## Slice 17: reduced XAM launch-data surface and the page-table bias fix
+
+`nxbox-xamlaunchtest` closes the launch-data loop without pretending to be the
+full XAM port:
+
+- `platform/src/launch_data_module_horizon.{h,cc}` is a reduced
+  `KernelModule` on `xam.xex` that registers Edge's real ordinals
+  `XamLoaderGetLaunchDataSize` (0x1A7) and `XamLoaderGetLaunchData` (0x1A8).
+  It uses the same one-shot semantics as Edge's XAM entry points and is built
+  from a real `KernelModule`/`ExportResolver`. Patch 0014 makes the lite
+  `KernelModule` constructor take memory, processor and the export resolver
+  from `KernelState` instead of the missing `Emulator`.
+- `tools/make-launch-data-xex.py` builds a guest test title that imports both
+  exports and calls them through the normal `XexModule` import rewrite.
+- The probe constructs a real `ExportResolver`, loads the reduced module, puts
+  the 0x34 XNA launch record in it, loads the guest XEX through
+  `KernelState::LoadUserModule`, and calls its entry.
+
+Under Ryubing:
+
+```
+PASS reduced xam.xex launch-data module loaded
+PASS imports resolve through XexModule
+r3 = 0xcafebabe
+PASS guest XamLoaderGetLaunchData returned the record magic
+guest size slot = 0x34
+PASS guest data page holds the launch record
+PASS launch record is handed out once
+failures: 0
+```
+
+### The bug this exposed
+
+The first run returned 0 and the size slot was overwritten. The store/load
+round-trip in `nxbox-ppcsuite` had passed because both the store and the load
+used the same wrong address. A host-written guest page was invisible:
+
+- `A64Emitter::EmitPageTableLookup` masked the flags off the table entry and
+  left `x16` as the **host page base**. The access sites then added the full
+  zero-extended guest address (`x16 + address`), so a guest address
+  `0x82020000` read from `host_base + 0x82020000` instead of `host_base`.
+- The table-entry convention is a **page bias** (`x16 = host_page_base -
+  guest_page_base`), which is what the TLB path already computes in its
+  cross-page tail. Patch 0013 subtracts `address & ~0xFFF` in
+  `EmitPageTableLookup`, restoring `host_page_base + (address & 0xFFF)`.
+
+Patch 0013 is correctness, not a hot-path cost: it adds two integer
+instructions per guest memory access in page-table mode (the shift is reused
+from the index). The existing PPC suite, XEX, kernel and launcher probes all
+pass after it. The full XAM module, the guest thread that calls it, and the
+real launcher are still missing.
+
 ## What is still missing
 
 - **Threading hardware work.** The API surface is complete (including Fiber);
@@ -788,13 +841,14 @@ lookup and kernel load path.
   `Emulator`, XAM, xboxkrnl export table, guest thread creation, scheduler or
   GPU. A title that imports xboxkrnl functions still needs those modules; the
   GCC 16 union fix is already in patch 0004.
-- **XAM launch handoff and the XNA runtime.** `ContentManager` now mounts a
-  package through the VFS and the 0x34 launch record round-trips to the package
-  (slice 16), but there is no `XamModule` to receive `loader_data`, no
-  `XamLoaderGetLaunchData` export, and managed XNA executables are still
-  `X_STATUS_NOT_IMPLEMENTED` in `user_module.cc`. The sysext manifest lookup is
-  proven with a synthetic launcher; the user's real `xna_titlelauncher.xex` and
-  XAM/xboxkrnl modules are still required.
+- **Full XAM and the XNA runtime.** `ContentManager` mounts a package through
+  the VFS (slice 16), and a reduced `xam.xex` module now delivers the 0x34
+  launch record to guest imports (slice 17). There is still no full
+  `XamModule`, `XamState`, profile/content UI, or `xboxkrnl` export table, and
+  managed XNA executables are still `X_STATUS_NOT_IMPLEMENTED` in
+  `user_module.cc`. The sysext manifest lookup is proven with a synthetic
+  launcher; the user's real `xna_titlelauncher.xex` and XAM/xboxkrnl modules
+  are still required.
 
 ## Findings
 
@@ -822,10 +876,10 @@ lookup and kernel load path.
 
 ## Next slices
 
-1. Pass the 0x34 launch record to a reduced XAM launch-data surface
-   (`XamLoaderGetLaunchData`) and load the user's real `xna_titlelauncher.xex`
-   from their sysext mount. The content lookup and sysext path are proven; the
-   missing piece is the XAM module and its exports.
+1. Load the user's real `xna_titlelauncher.xex` from their sysext mount with
+   the reduced launch-data module registered. The content lookup, manifest
+   path and guest launch-data import are proven; the real binary will expose
+   the next missing `xboxkrnl`/XAM exports.
 2. Grow the kernel slice: compile `xboxkrnl` exports, create a guest main thread
    and scheduler entry, and replace the XThread/threading stubs. Then add the
    managed-executable path. `user_module.cc` still returns

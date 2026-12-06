@@ -83,7 +83,7 @@ shipped binary size.
 
 ## Patches
 
-Thirteen patch files are kept in `patches/` (twelve for Edge, one for
+Fifteen patch files are kept in `patches/` (fourteen for Edge, one for
 xbyak_aarch64). The script applies them idempotently and handles LF/CRLF
 worktrees. It finds the newest already-applied patch from the end of the
 series, so an earlier patch whose context was changed by a later one (0005 by
@@ -186,6 +186,18 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | --- | --- |
 | `FindLibraryTitle` returns nothing in the `XENIA_HORIZON_KERNEL_LITE` build | `ContentManager` otherwise reaches `Emulator::LibraryTitles()` and `indie_package()` for game-library records. The loader-only kernel has no `Emulator`; installed packages resolve from the content root instead. |
 
+### `patches/xenia-edge/0013-horizon-page-table-bias.patch`
+
+| Change | Why |
+| --- | --- |
+| `A64Emitter::EmitPageTableLookup` subtracts the guest page base after masking the entry flags | The access sites add the full zero-extended guest address to `x16`, so `x16` must be a page bias. Leaving it as the host page base made guest loads read `host_base + guest_address`; a host-written page was invisible while a guest store/load round-trip still passed. Found by `nxbox-xamlaunchtest`. |
+
+### `patches/xenia-edge/0014-horizon-kernel-module-lite.patch`
+
+| Change | Why |
+| --- | --- |
+| `KernelModule` uses `kernel_state->memory()`/`processor()`/`processor()->export_resolver()` in the lite build | The reduced `xam.xex` launch-data module needs the real kernel module/trampoline path, but the full constructor dereferences the missing `Emulator`. Non-lite builds keep the original path. |
+
 ## Failure table (what broke and why)
 
 | # | Failure | Kind | Resolution | Status |
@@ -210,6 +222,7 @@ series, so an earlier patch whose context was changed by a later one (0005 by
 | 18 | fault in `XexModule::Precompile`/`SearchAligned` | the scan translates the exclusive end address, which can be unmapped in page-table memory | skip precompile in the loader-only build (patch 0011); page-aware scan is next | open |
 | 19 | unresolved `lzxd_*`, `cvars::dump_xex`, `cvars::allow_plugins`, `UserSetting`, `XThread::GetCurrentThreadHandle` in the reduced kernel link | those objects live in emulator/plugin/mspack/thread modules not built yet | loader-only LZX/cvar/XThread stubs plus real `user_data.cc`/`user_settings.cc`; the kernel state/module path itself is real | expected for this slice |
 | 20 | `ContentManager::FindLibraryTitle` dereferenced a null `Emulator` when resolving a package | the game-library lookup assumes the full product; the lite kernel has no UI/library | return nothing in the lite build (patch 0012); content-root packages still resolve | fixed |
+| 21 | guest loads from a host-written page returned zero; store/load round-trips still passed | `EmitPageTableLookup` left the host page base in `x16`, but access sites add the full guest address | subtract `address & ~0xFFF` to form the page bias (patch 0013); all PPC/loader/content probes re-run green | fixed |
 
 ## What this proves / does not prove
 
@@ -234,8 +247,13 @@ Proven:
   code: it mounts the staged GOD package as `GAME:`, resolves `GameInfo.xml`
   and the managed `.exe` through the VFS, round-trips the 0x34 launch record,
   and resolves/loads a synthetic `xna_titlelauncher.xex` through a read-only
-  sysext host mount. All checks pass under Ryubing. The real launcher, XAM
-  launch-data export and managed runtime are still missing.
+  sysext host mount. All checks pass under Ryubing.
+- `nxbox-xamlaunchtest` imports `XamLoaderGetLaunchDataSize` and
+  `XamLoaderGetLaunchData` from a reduced `xam.xex` module through the real
+  `XexModule` import path, receives the 0x34-byte record, and returns
+  `0xcafebabe`. It also found and fixed the page-table address-bias bug
+  (patch 0013). The full XAM module, the real launcher and the managed runtime
+  are still missing.
 - deko3d and UAM link for Horizon; `nxbox-gputest` clears and draws a
   DKSH-shaded triangle on a swapchain under Ryubing.
 - No ARMv8.1+ instructions are required by the C++ side; the JIT's LSE path is
@@ -262,12 +280,12 @@ Not proven:
    mbedtls AES/SHA1 is built by `nxbox-mbedtls`, and the xbyak_aarch64 object
    code is built by `platform/` already.
 2. Grow `nxbox-kernel-lite` into the M5 kernel: xboxkrnl exports, guest thread
-   creation/scheduler, and a reduced XAM launch-data surface so the real
+   creation/scheduler, and the full XAM surface so the real
    `xna_titlelauncher.xex` can load from the user's sysext files. Fix
    `SearchAligned`/`Precompile` and `HostToGuestVirtual` for the page table
    before enabling precompilation and guest object bodies.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
-   stable, to catch GCC/devkitPro drift. The patch series is now twelve Edge
+   stable, to catch GCC/devkitPro drift. The patch series is now fourteen Edge
    patches plus the nested xbyak patch.
 
 ## Reproduction notes

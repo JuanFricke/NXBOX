@@ -1,0 +1,45 @@
+diff --git a/src/xenia/kernel/kernel_module.cc b/src/xenia/kernel/kernel_module.cc
+index ac73c57..b29f582 100644
+--- a/src/xenia/kernel/kernel_module.cc
++++ b/src/xenia/kernel/kernel_module.cc
+@@ -10,6 +10,7 @@
+ #include "xenia/kernel/kernel_module.h"
+ 
+ #include "xenia/base/logging.h"
++#include "xenia/cpu/processor.h"
+ #include "xenia/cpu/raw_module.h"
+ #include "xenia/emulator.h"
+ #include "xenia/kernel/xthread.h"
+@@ -20,9 +21,17 @@ namespace kernel {
+ KernelModule::KernelModule(KernelState* kernel_state,
+                            const std::string_view path)
+     : XModule(kernel_state, ModuleType::kKernelModule, true) {
++#if defined(XE_PLATFORM_HORIZON) && defined(XENIA_HORIZON_KERNEL_LITE)
++  // The loader-only kernel has no Emulator; the kernel state already owns the
++  // processor, its export resolver and the memory.
++  emulator_ = kernel_state->emulator();
++  memory_ = kernel_state->memory();
++  export_resolver_ = kernel_state->processor()->export_resolver();
++#else
+   emulator_ = kernel_state->emulator();
+   memory_ = emulator_->memory();
+   export_resolver_ = kernel_state->emulator()->export_resolver();
++#endif
+ 
+   path_ = path;
+   name_ = utf8::find_base_name_from_guest_path(path);
+@@ -36,12 +45,12 @@ KernelModule::KernelModule(KernelState* kernel_state,
+                        &guest_trampoline_)) {
+     guest_trampoline_size_ = kTrampolineSize;
+ 
+-    auto module = std::make_unique<cpu::RawModule>(emulator_->processor());
++    auto module = std::make_unique<cpu::RawModule>(kernel_state->processor());
+     guest_trampoline_module_ = module.get();
+ 
+     module->set_name(name_ + "_trampoline");
+     module->SetAddressRange(guest_trampoline_, guest_trampoline_size_);
+-    emulator_->processor()->AddModule(std::move(module));
++    kernel_state->processor()->AddModule(std::move(module));
+   } else {
+     XELOGW("KernelModule {} could not allocate trampoline for GetProcAddress!",
+            path);

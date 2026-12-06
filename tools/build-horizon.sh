@@ -121,7 +121,9 @@ apply_series "$EDGE" \
   "$ROOT/patches/xenia-edge/0009-horizon-page-table-lookup-scratch.patch" \
   "$ROOT/patches/xenia-edge/0010-horizon-null-mmio-lookup.patch" \
   "$ROOT/patches/xenia-edge/0011-horizon-kernel-lite.patch" \
-  "$ROOT/patches/xenia-edge/0012-horizon-content-manager-lite.patch"
+  "$ROOT/patches/xenia-edge/0012-horizon-content-manager-lite.patch" \
+  "$ROOT/patches/xenia-edge/0013-horizon-page-table-bias.patch" \
+  "$ROOT/patches/xenia-edge/0014-horizon-kernel-module-lite.patch"
 apply_series "$EDGE/third_party/xbyak_aarch64" \
   "$ROOT/patches/xbyak-aarch64/0001-horizon-port.patch"
 

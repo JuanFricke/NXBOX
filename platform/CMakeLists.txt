@@ -72,6 +72,7 @@ target_link_libraries(nxbox-vfs PUBLIC nxbox-platform)
 # scheduler) and keeps ContentManager off the UI game library. Function
 # sections let the linker drop the full-kernel paths these slices do not use.
 add_library(nxbox-kernel-lite STATIC
+  src/launch_data_module_horizon.cc
   ${_edge}/src/xenia/kernel/kernel_state.cc
   ${_edge}/src/xenia/kernel/kernel_module.cc
   ${_edge}/src/xenia/kernel/user_module.cc
@@ -140,6 +141,7 @@ add_subdirectory(ppcsuite)
 add_subdirectory(xextest)
 add_subdirectory(kerneltest)
 add_subdirectory(launchertest)
+add_subdirectory(xamlaunchtest)
 add_subdirectory(stfstest)
 add_subdirectory(contenttest)
 add_subdirectory(gputest)

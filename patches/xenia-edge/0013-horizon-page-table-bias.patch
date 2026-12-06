@@ -1,0 +1,28 @@
+diff --git a/src/xenia/cpu/backend/a64/a64_emitter.cc b/src/xenia/cpu/backend/a64/a64_emitter.cc
+index 700c2b9..1ce8e75 100644
+--- a/src/xenia/cpu/backend/a64/a64_emitter.cc
++++ b/src/xenia/cpu/backend/a64/a64_emitter.cc
+@@ -806,9 +806,10 @@ void A64Emitter::EmitEncodedIndirectionLookup() {
+ }
+ 
+ void A64Emitter::EmitPageTableLookup(const WReg& address) {
+-  // table[address >> 12] holds host_page_base | flags; clear the flags.
+-  // The guest access then uses x16 + address, whose low 12 bits are the
+-  // offset in the page.
++  // table[address >> 12] holds host_page_base | flags. The guest access then
++  // uses x16 + address with its low 12 bits as the page offset, so x16 must
++  // be the page bias, not the page base, or the full guest address would be
++  // added to the host base.
+   //
+   // Do not use w17 for the page index: the inline MMIO check path keeps the
+   // guest address in w17, and clobbering it would store/load through
+@@ -819,6 +820,9 @@ void A64Emitter::EmitPageTableLookup(const WReg& address) {
+   ldr(x17, BackendCtxPtr(offsetof(A64BackendContext, page_table)));
+   ldr(x16, ptr(x17, x16, LSL, 3));
+   and_(x16, x16, uint64_t(~uint64_t(0xFFF)));
++  lsr(w17, address, 12);
++  lsl(w17, w17, 12);
++  sub(x16, x16, x17);
+ }
+ 
+ void A64Emitter::Call(const hir::Instr* instr, GuestFunction* function) {

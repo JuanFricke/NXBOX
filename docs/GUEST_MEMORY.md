@@ -172,6 +172,31 @@ Neither changes the execution path: the XEX still loads and runs through the
 real `KernelState`/`UserModule` slice (`nxbox-kerneltest`, `r3 = 0x2a`, with
 `Precompile` skipped), emulator-tested under Ryubing.
 
+### Page-table address bias (fixed)
+
+`nxbox-xamlaunchtest` exposed a correctness bug in the A64 emitter: the table
+entry was used as the host page base, while every access site adds the full
+zero-extended guest address (`x16 + address`). A guest address `0x82020000`
+therefore read `host_base + 0x82020000`, not `host_base`. The PPC suite's
+store/load test masked it because both sides used the same wrong address; a
+page written by host code (the launch-data shim) was invisible to the guest.
+
+The table-entry convention is a **page bias**: `x16 = host_page_base -
+guest_page_base`, matching the TLB path's cross-page tail. Patch 0013 subtracts
+`address & ~0xFFF` in `EmitPageTableLookup`:
+
+```
+lsr(w17, address, 12);
+lsl(w17, w17, 12);
+sub(x16, x16, x17);
+```
+
+Two integer instructions are added per page-table guest access; the shift
+reuses the page-index work. After the fix, `nxbox-ppcsuite` (eight functions),
+`nxbox-xextest`, `nxbox-kerneltest`, `nxbox-launchertest` and
+`nxbox-xamlaunchtest` all pass under Ryubing. This is emulator-tested only and
+needs the hardware run (#5/#15).
+
 ## Emulator smoke test (Ryubing, not evidence)
 
 `nxbox-aliasprobe` ran under Ryubing 1.4.0:
