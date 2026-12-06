@@ -41,6 +41,7 @@ target_link_libraries(nxbox-xextest PRIVATE
   xenia-cpu-xextest
   xenia-base-xextest
   nxbox-xbyak
+  nxbox-mbedtls
   "-Wl,--end-group"
 )
 

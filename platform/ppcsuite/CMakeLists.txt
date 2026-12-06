@@ -41,6 +41,7 @@ target_link_libraries(nxbox-ppcsuite PRIVATE
   xenia-cpu-ppcsuite
   xenia-base-ppcsuite
   nxbox-xbyak
+  nxbox-mbedtls
   "-Wl,--end-group"
 )
 

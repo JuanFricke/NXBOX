@@ -1,10 +1,11 @@
 // Loader-probe stubs.
 //
-// The real mbedtls/mspack objects, KernelState, UserModule and VFS are not part
-// of the Horizon build yet. These definitions satisfy the linker for an
-// uncompressed, unencrypted, import-free XEX so XexModule::Load/LoadContinue and
-// the entry point can be exercised. They are not a substitute for the real
-// kernel; do not ship them in the product.
+// Real mbedtls AES/SHA1 comes from nxbox-mbedtls. mspack LZX, KernelState,
+// UserModule and the VFS kernel wiring are not part of the Horizon build yet.
+// These definitions satisfy the linker for an uncompressed, unencrypted,
+// import-free XEX so XexModule::Load/LoadContinue and the entry point can be
+// exercised. They are not a substitute for the real kernel; do not ship them
+// in the product.
 
 #include "xenia/base/cvar.h"
 #include "xenia/kernel/kernel_state.h"
@@ -14,45 +15,12 @@
 
 #include <cstring>
 
-#include "third_party/mbedtls/include/mbedtls/aes.h"
-#include "third_party/mbedtls/include/mbedtls/sha1.h"
 #include "third_party/mspack/lzx.h"
 #include "third_party/mspack/mspack.h"
 
 DEFINE_bool(allow_plugins, false, "Loader probe stub.", "General");
 
 extern "C" {
-
-int mbedtls_sha1(const unsigned char* input, size_t ilen,
-                 unsigned char output[20]) {
-  (void)input;
-  (void)ilen;
-  std::memset(output, 0, 20);
-  return 0;
-}
-
-void mbedtls_aes_init(mbedtls_aes_context* ctx) { (void)ctx; }
-
-int mbedtls_aes_setkey_dec(mbedtls_aes_context* ctx, const unsigned char* key,
-                           unsigned int keybits) {
-  (void)ctx;
-  (void)key;
-  (void)keybits;
-  return 0;
-}
-
-int mbedtls_aes_crypt_cbc(mbedtls_aes_context* ctx, int mode, size_t length,
-                          unsigned char iv[16],
-                          const unsigned char* input,
-                          unsigned char* output) {
-  (void)ctx;
-  (void)mode;
-  (void)iv;
-  std::memcpy(output, input, length);
-  return 0;
-}
-
-void mbedtls_aes_free(mbedtls_aes_context* ctx) { (void)ctx; }
 
 struct lzxd_stream* lzxd_init(struct mspack_system* system,
                               struct mspack_file* input,

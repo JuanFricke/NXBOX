@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "guest_memory_horizon.h"
+#include "third_party/mbedtls/include/mbedtls/aes.h"
+#include "third_party/mbedtls/include/mbedtls/sha1.h"
 #include "xenia/cpu/backend/a64/a64_backend.h"
 #include "xenia/cpu/processor.h"
 #include "xenia/cpu/thread_state.h"
@@ -58,6 +60,44 @@ bool ProtectCallback(void* context, uint32_t guest_address, size_t size,
       guest_address, size, writable);
 }
 
+void CheckCrypto() {
+  // FIPS 180-1 SHA-1("abc").
+  static const uint8_t kSha1Abc[20] = {
+      0xA9, 0x99, 0x3E, 0x36, 0x47, 0x06, 0x81, 0x6A, 0xBA, 0x3E,
+      0x25, 0x71, 0x78, 0x50, 0xC2, 0x6C, 0x9C, 0xD0, 0xD8, 0x9D};
+  uint8_t digest[20] = {};
+  mbedtls_sha1(reinterpret_cast<const uint8_t*>("abc"), 3, digest);
+  Check(std::memcmp(digest, kSha1Abc, sizeof(digest)) == 0,
+        "mbedtls SHA-1 known answer");
+
+  // NIST SP 800-38A AES-128-CBC first block (decrypt direction, as the XEX
+  // loader uses it).
+  static const uint8_t kKey[16] = {0x2B, 0x7E, 0x15, 0x16, 0x28, 0xAE,
+                                   0xD2, 0xA6, 0xAB, 0xF7, 0x15, 0x88,
+                                   0x09, 0xCF, 0x4F, 0x3C};
+  static const uint8_t kIv[16] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                                  0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B,
+                                  0x0C, 0x0D, 0x0E, 0x0F};
+  static const uint8_t kCipher[16] = {0x76, 0x49, 0xAB, 0xAC, 0x81, 0x19,
+                                      0xB2, 0x46, 0xCE, 0xE9, 0x8E, 0x9B,
+                                      0x12, 0xE9, 0x19, 0x7D};
+  static const uint8_t kPlain[16] = {0x6B, 0xC1, 0xBE, 0xE2, 0x2E, 0x40,
+                                     0x9F, 0x96, 0xE9, 0x3D, 0x7E, 0x11,
+                                     0x73, 0x93, 0x17, 0x2A};
+  mbedtls_aes_context aes;
+  mbedtls_aes_init(&aes);
+  uint8_t iv[16];
+  std::memcpy(iv, kIv, sizeof(iv));
+  uint8_t plain[16] = {};
+  const bool ok = mbedtls_aes_setkey_dec(&aes, kKey, 128) == 0 &&
+                  mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_DECRYPT,
+                                        sizeof(kCipher), iv, kCipher,
+                                        plain) == 0 &&
+                  std::memcmp(plain, kPlain, sizeof(plain)) == 0;
+  mbedtls_aes_free(&aes);
+  Check(ok, "mbedtls AES-128-CBC known answer");
+}
+
 bool ReadFile(const char* path, std::vector<uint8_t>* out) {
   FILE* file = fopen(path, "rb");
   if (!file) {
@@ -84,6 +124,7 @@ int main(int, char**) {
   g_file = fopen("sdmc:/nxbox/xextest.log", "w");
 
   Line("NXBOX XEX loader test");
+  CheckCrypto();
 
   std::vector<uint8_t> xex_data;
   Check(ReadFile("sdmc:/nxbox/test.xex", &xex_data), "read test.xex");

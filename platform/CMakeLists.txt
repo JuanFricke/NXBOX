@@ -65,6 +65,22 @@ add_library(nxbox-vfs STATIC
 target_compile_features(nxbox-vfs PRIVATE cxx_std_20)
 target_link_libraries(nxbox-vfs PUBLIC nxbox-platform)
 
+# The XEX loader needs real AES-CBC and SHA-1. Only the modules in
+# xenia_mbedtls_config.h are built; no TLS, entropy or networking.
+set(_mbedtls "${_edge}/third_party/mbedtls")
+add_library(nxbox-mbedtls STATIC
+  ${_mbedtls}/library/aes.c
+  ${_mbedtls}/library/sha1.c
+  ${_mbedtls}/library/platform_util.c
+)
+target_include_directories(nxbox-mbedtls PUBLIC
+  ${_mbedtls}/include
+  ${_edge}/third_party/mbedtls-xenia
+)
+target_compile_definitions(nxbox-mbedtls PRIVATE
+  MBEDTLS_CONFIG_FILE="xenia_mbedtls_config.h"
+)
+
 # xbyak_aarch64 is a compiled library in Edge's build; the minimal third-party
 # path stubbed it as INTERFACE. util_impl.cpp is omitted on Horizon (no OS
 # branch); the JIT never uses xbyak's CPU probe here.

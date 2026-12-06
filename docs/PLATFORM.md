@@ -376,10 +376,12 @@ needs a fix before relying on clean exits.
 - The probe sets up page-table memory, creates `Processor` + A64 backend,
   calls `XexModule::Load`/`LoadContinue`, adds the module, resolves the entry
   point, and calls it.
-- The loader-only stubs (`platform/xextest/stubs.cc`) cover the parts of
-  mbedtls, mspack, `KernelState`, `UserModule`, `XObject` and the VFS that the
-  loader references but does not need for an import-free XEX. They are not
-  product code; the real kernel and crypto/LZX objects replace them at M5.
+- AES-CBC and SHA-1 are real mbedtls object code (`nxbox-mbedtls`, configured
+  by `xenia_mbedtls_config.h`). The loader-only stubs
+  (`platform/xextest/stubs.cc`) still cover mspack LZX, `KernelState`,
+  `UserModule`, `XObject` and the VFS kernel wiring for an import-free XEX.
+  They are not product code; the real kernel and LZX objects replace them at
+  M5.
 - Patch 0007 skips the info cache when there is no `KernelState`/`Emulator`.
 
 Under Ryubing the generated XEX loads at 0x82000000 (image size 0x20000) and
@@ -561,6 +563,25 @@ failures: 0
 
 The XNA launcher itself still reads `GameInfo.bin` at runtime; this slice only
 proves NXBOX can discover and validate the same metadata.
+
+## Slice 13: real mbedtls for the XEX loader
+
+`nxbox-mbedtls` compiles mbedtls' `aes.c`, `sha1.c` and `platform_util.c` with
+the Xenia config (`MBEDTLS_AES_C`, `MBEDTLS_CIPHER_MODE_CBC`,
+`MBEDTLS_SHA1_C`). No TLS, entropy or networking modules are built. The
+loader stubs no longer fake AES or SHA-1; `nxbox-xextest` checks two known
+answers before loading the XEX:
+
+```
+PASS mbedtls SHA-1 known answer          (FIPS 180-1 "abc")
+PASS mbedtls AES-128-CBC known answer    (NIST SP 800-38A block 1, decrypt)
+PASS XEX entry returned 42 in r3
+failures: 0
+```
+
+The real SHA-1 path is now exercised by `XexModule::LoadContinue`; the AES
+path is ready for encrypted XEX input once a fixture exists. mspack LZX is
+still a stub, so compressed XEX images are not loadable yet.
 
 ## What is still missing
 

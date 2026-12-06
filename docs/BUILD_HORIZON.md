@@ -224,8 +224,9 @@ Not proven:
 ## Next steps
 
 1. Add the remaining object-code dependencies when a consumer needs them:
-   mbedtls, mspack, capstone, zlib-ng (configure step). `fmt` is header-only and
-   the xbyak_aarch64 object code is built by `platform/` already.
+   mspack LZX, capstone, zlib-ng (configure step). `fmt` is header-only,
+   mbedtls AES/SHA1 is built by `nxbox-mbedtls`, and the xbyak_aarch64 object
+   code is built by `platform/` already.
 2. Register the STFS device in `VirtualFileSystem` and replace the kernel/XAM
    stubs, then bring up the XNA title launcher from the user's own system files.
 3. Re-run this build in CI (Linux runner + devkitPro) once the patch set is
